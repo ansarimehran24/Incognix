@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Incognix — Local AI Setup</title><link rel="stylesheet" href="model-setup.css"></head>
+<body><main><header><span class="logo">●</span> <strong>Incognix</strong> <span class="sub">Local AI diagnostics</span></header>
+<h1>Initialize and verify local AI</h1>
+<p>Deep mode can only work when Chrome's on-device LanguageModel is installed and responds successfully. This page starts a download only when needed and tests real inference without sending any user data.</p>
+<section><div class="row"><span>Browser status</span><strong id="availability">Checking…</strong></div><div class="row"><span>Inference test</span><strong id="inference">Not run</strong></div><div class="row"><span>Semantic name check</span><strong id="ner">Not run</strong></div></section>
+<button id="initialize" type="button">Initialize &amp; run test</button><div id="progress" role="status" aria-live="polite"></div>
+<details><summary>What if model setup fails?</summary><p>Use the latest desktop Chrome with the Prompt API enabled and a compatible device. The local model requires available disk space, RAM, and an initial download. If status is unavailable, Chrome does not offer the model on this device/profile. Open <code>chrome://on-device-internals</code> and inspect the Model Status page for device/download issues. Incognix never sends your prompts to a fallback cloud service.</p></details>
+<p class="foot">The synthetic diagnostic is independent of any personal information. A successful API test does not prove that every personal name will be recognized. Close this tab after the test.</p>
+</main><script type="module" src="model-setup.js"></script></body></html>

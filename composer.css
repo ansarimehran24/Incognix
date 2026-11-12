@@ -1,0 +1,94 @@
+* {
+  box-sizing: border-box
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg, rgb(48, 48, 48));
+  color: var(--fg, #222);
+  font: inherit
+}
+
+body {
+  position: relative
+}
+
+textarea {
+  display: block;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: var(--bg, rgb(48, 48, 48));
+  color: var(--fg, #222);
+  padding: 0 8px 0 0;
+  font: 400 15px/1.5 system-ui, -apple-system, sans-serif;
+  overflow: auto
+}
+
+textarea::placeholder {
+  color: var(--muted, #888);
+  opacity: 1
+}
+
+#send {
+  position: absolute;
+  right: 7px;
+  bottom: 5px;
+  width: 29px;
+  height: 29px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--button, #252525);
+  color: var(--buttonfg, #fff);
+  font: 600 19px system-ui;
+  cursor: pointer
+}
+
+#send:disabled {
+  opacity: .5;
+  cursor: wait
+}
+
+#status {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  background: #f0f7ff;
+  color: #1a4f9c;
+  font: 11px/1.4 system-ui, -apple-system, sans-serif;
+  padding: 3px 8px;
+  display: none;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  pointer-events: none;
+  transition: background .2s, color .2s
+}
+
+#status:not(:empty) {
+  display: none
+}
+
+/* The iframe is a separate document: transparent does NOT consistently expose
+   the host composer beneath it in Chrome. Paint all layers with the measured
+   native composer color instead of letting the iframe default to white. */
+html[data-incognix-site="chatgpt"],
+html[data-incognix-site="gemini"],
+html[data-incognix-site="chatgpt"] body,
+html[data-incognix-site="gemini"] body,
+html[data-incognix-site="chatgpt"] textarea,
+html[data-incognix-site="gemini"] textarea {
+  background: var(--bg, rgb(47, 47, 47)) !important;
+}
+/* Multisite status is rendered in an independent, clipped-safe badge ABOVE
+   the native composer by the parent content script. No inline overlay. */
+html[data-incognix-site="chatgpt"] #status,
+html[data-incognix-site="gemini"] #status {
+  display: none !important;
+}
