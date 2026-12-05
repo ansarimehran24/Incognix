@@ -271,8 +271,7 @@ def verify_archive(root: Path, archive_path: Path, version: str, runtime_files: 
     if not archive_path.is_file():
         return [f"Developer archive is missing: {archive_path.relative_to(root)}"]
 
-    prefix = f"Incognix-v{version}"
-    expected_members = {f"{prefix}/{path}" for path in runtime_files}
+    expected_members = set(runtime_files)
     try:
         with ZipFile(archive_path) as archive:
             members = archive.namelist()
@@ -286,11 +285,11 @@ def verify_archive(root: Path, archive_path: Path, version: str, runtime_files: 
                     errors.append(f"Developer archive includes non-runtime or unexpected files: {extras}")
                 if missing:
                     errors.append(f"Developer archive is missing runtime files: {missing}")
-            for path in sorted(runtime_files & {name.removeprefix(prefix + "/") for name in actual_members}):
-                member = f"{prefix}/{path}"
+            for path in sorted(runtime_files & actual_members):
+                member = path
                 if archive.read(member) != (root / path).read_bytes():
                     errors.append(f"Developer archive is stale: {member} differs from the current source.")
-            manifest_data = json.loads(archive.read(f"{prefix}/manifest.json"))
+            manifest_data = json.loads(archive.read("manifest.json"))
             if manifest_data.get("version") != version:
                 errors.append(
                     f"Packaged manifest version is {manifest_data.get('version')}; expected {version}."
@@ -319,10 +318,9 @@ def build_archive(root: Path, archive_path: Path, version: str, runtime_files: s
     os.close(descriptor)
     temporary_path = Path(temporary_name)
     try:
-        prefix = f"Incognix-v{version}"
         with ZipFile(temporary_path, "w", compression=ZIP_DEFLATED, compresslevel=9) as archive:
             for relative in sorted(runtime_files):
-                archive.write(root / relative, f"{prefix}/{relative}")
+                archive.write(root / relative, relative)
         os.chmod(temporary_path, 0o644)
         os.replace(temporary_path, archive_path)
     finally:

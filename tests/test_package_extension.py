@@ -1,4 +1,5 @@
 import sys
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +9,29 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from package_extension import download_reference_errors, verify_archive
+from package_extension import (
+    archive_filename,
+    discover_runtime_files,
+    download_reference_errors,
+    verify_archive,
+)
+
+
+class GeneratedArchiveLayoutTests(unittest.TestCase):
+    def test_manifest_and_required_runtime_files_are_at_archive_root(self):
+        manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+        archive_path = ROOT / "website" / "downloads" / archive_filename(manifest["version"])
+        expected_runtime = discover_runtime_files(ROOT, manifest)
+
+        with ZipFile(archive_path) as archive:
+            members = set(archive.namelist())
+
+        self.assertIn("manifest.json", members)
+        self.assertTrue(expected_runtime.issubset(members))
+        self.assertEqual(members, expected_runtime)
+        self.assertTrue(all("/" not in name for name in members))
+        for forbidden in ("website/", "tests/", "docs/", "scripts/"):
+            self.assertFalse(any(name.startswith(forbidden) for name in members))
 
 
 class DownloadReferenceTests(unittest.TestCase):
@@ -69,8 +92,8 @@ class DownloadReferenceTests(unittest.TestCase):
         archive_path = self.root / "website" / "downloads" / "Incognix-v5.5.0.zip"
         archive_path.parent.mkdir()
         with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
-            archive.writestr("Incognix-v5.5.0/manifest.json", '{"version":"5.5.0"}')
-            archive.writestr("Incognix-v5.5.0/background.js", "old worker")
+            archive.writestr("manifest.json", '{"version":"5.5.0"}')
+            archive.writestr("background.js", "old worker")
         errors = verify_archive(
             self.root,
             archive_path,
