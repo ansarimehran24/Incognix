@@ -216,7 +216,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   const displayTabId = sender.tab?.id;
   const isProviderContent = displayTabId != null &&
-    /^https:\/\/(?:chatgpt\.com|chat\.openai\.com|gemini\.google\.com)\//.test(sender.url || '');
+    /^https:\/\/(?:claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com)\//.test(sender.url || '');
   if (message?.type === 'INCOGNIX_DISPLAY_PUT') {
     if (!isProviderContent || typeof message.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.id)) {
       respond({ok:false,error:'Display sender rejected'});return false;

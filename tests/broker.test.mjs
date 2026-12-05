@@ -296,6 +296,14 @@ test('ChatGPT local display path uses authored prompt and masks provider-visible
   const claude=readFileSync(new URL('../content-claude.js',import.meta.url),'utf8');
   assert(claude.includes('showSecureClaudeReview'));
   assert(claude.includes('hideClaudeInternalGuide'));
+  assert(claude.includes("msg?.type==='INCOGNIX_SECURE_RESTORED'"));
+  assert(!claude.includes("e.data.type==='INCOGNIX_RESTORED_RESPONSE'"));
+  assert(!claude.includes('restorePlaceholdersInElement('));
+  const composer=readFileSync(new URL('../composer.js',import.meta.url),'utf8');
+  assert(composer.includes("type:'INCOGNIX_SECURE_RESTORED'"));
+  assert(!composer.includes("parent.postMessage({type:'INCOGNIX_RESTORED_RESPONSE'"));
+  const background=readFileSync(new URL('../background.js',import.meta.url),'utf8');
+  assert(background.includes('claude\\.ai'));
 });
 
 

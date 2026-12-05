@@ -75,12 +75,12 @@ npm run benchmark
 python tests/inline-smoke.py
 ```
 
-The automated tests use mock LanguageModel responses to verify real method invocation and safe error handling. They are **not** a real Gemini Nano benchmark. The model setup page is the way to test the actual Chrome model on your device. The automated tests verify pipeline behavior on synthetic data, not real authenticated provider websites. The renderer smoke test uses an isolated browser page. Full provider navigation was blocked during this build; ChatGPT/Gemini inline positioning and Claude on-page guide hiding **still require a real browser check on your device**.
+The automated tests use mock LanguageModel responses to verify real method invocation and safe error handling. They are **not** a real Gemini Nano benchmark. The model setup page is the way to test the actual Chrome model on your device. The automated tests verify pipeline behavior on synthetic data, not real authenticated provider websites. The renderer smoke test checks that fictional restored text stays inside a cross-origin extension frame and cannot be read from a mock provider page. Full provider navigation was blocked during this build; ChatGPT/Gemini inline positioning and Claude on-page guide hiding **still require a real browser check on your device**.
 
 ## Known limitations
 
 - The provider's own native chat DOM continues to contain sanitized messages and the internal guide; the extension hides that content **visually** where its mirror is functioning. If a page reloads, layout changes, or the extension is disabled, you may see the provider-native placeholders/guide again. Copying text with native site controls can copy that underlying content.
-- Claude's existing reply restoration writes originals into Claude's page DOM; this is **not** isolated from provider-side scripts. It is maintained to avoid breaking the currently functioning Claude behavior, but it needs hardening before confidential deployment.
+- Claude's restored prompt and reply text now render in an extension-owned cross-origin frame; Claude's page DOM keeps only sanitized placeholders. The synthetic smoke test does not replace a real-browser check of Claude's page layout, and this development build has not had an independent security audit.
 - File and image content is not privacy-scanned; audio recognition may use browser-managed external processing. Avoid sensitive attachments.
 - Models may not repeat tokens exactly. A hidden guide cannot guarantee their behavior, and opaque placeholders cannot support exact numeric computation unless the necessary value was approved for sharing.
 - Site changes can break send confirmation, attachment handling, or visual alignment. No Chrome Web Store/enterprise audit has been performed.

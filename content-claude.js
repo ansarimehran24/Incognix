@@ -1078,18 +1078,17 @@
         }
       });
     }
-    // Iframe has restored placeholders → replace in chat DOM & show banner.
-    if(e.data.type==='INCOGNIX_RESTORED_RESPONSE'){
-      if(e.data.map&&typeof e.data.map==='object')Object.assign(activePlaceholderMap,e.data.map);
-      restoreAllPlaceholdersInPage(activePlaceholderMap);
-      // No duplicate "Incognix — Restored Response" popup. The reply is
-      // already rendered inline in Claude's own conversation view.
-    }
   });
-  // Forward background pipeline status messages into the composer iframe.
+  // Restored values arrive only through extension IPC. The window message
+  // path carries no response text or restoration map.
   chrome.runtime.onMessage.addListener((msg)=>{
     if(msg?.type==='INCOGNIX_SECURE_REVIEW' && typeof msg.requestId==='string'){
       showSecureClaudeReview(msg.requestId);
+      return;
+    }
+    if(msg?.type==='INCOGNIX_SECURE_RESTORED'){
+      if(msg.map&&typeof msg.map==='object')Object.assign(activePlaceholderMap,msg.map);
+      restoreAllPlaceholdersInPage(activePlaceholderMap);
       return;
     }
     if(msg?.type==='INCOGNIX_STATUS' && ready && iframe?.contentWindow){
@@ -1243,6 +1242,7 @@
   // ── Replace placeholders in both user prompt and Claude response DOM ────
   const activePlaceholderMap={};
   const claudeSentDrafts=[];
+  const privateMirrors=new Map();
   const CLAUDE_NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:';
   function rememberClaudeSentText(providerText,originalText){
     claudeSentDrafts.push({providerText,originalText,when:Date.now()});
@@ -1278,37 +1278,207 @@
     }
   }
   const TOKEN_REGEX=/\[PRIVATE_[A-Z]+_\d+_[0-9A-F]{6}\]/g;
-
-  function restorePlaceholdersInElement(rootEl, map){
-    if(!rootEl||!map||typeof map!=='object'||!Object.keys(map).length)return;
-    const walker=document.createTreeWalker(rootEl,NodeFilter.SHOW_TEXT);
-    const textNodes=[];
-    while(walker.nextNode())textNodes.push(walker.currentNode);
-    for(const node of textNodes){
-      if(TOKEN_REGEX.test(node.nodeValue)){
-        TOKEN_REGEX.lastIndex=0;
-        node.nodeValue=node.nodeValue.replace(TOKEN_REGEX,t=>map[t]||t);
+  const ALLOWED_INLINE_TAGS=new Set(['b','strong','em','i','u','s','del','code','pre','span','p','div','br','a','ul','ol','li','blockquote','h1','h2','h3','h4','h5','h6','small','mark']);
+  const maskStyle=document.createElement('style');
+  maskStyle.textContent='.incognix-private-text-mask,.incognix-private-text-mask *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important}';
+  document.documentElement.appendChild(maskStyle);
+  let mirrorTimer=null,positionQueued=false;
+  const restoreValue=value=>String(value).replace(TOKEN_REGEX,token=>
+    Object.prototype.hasOwnProperty.call(activePlaceholderMap,token)?activePlaceholderMap[token]:token);
+  const ownsToken=value=>{
+    TOKEN_REGEX.lastIndex=0;
+    for(const match of String(value).matchAll(TOKEN_REGEX)){
+      if(Object.prototype.hasOwnProperty.call(activePlaceholderMap,match[0]))return true;
+    }
+    return false;
+  };
+  function claudeDraftFor(message){
+    const raw=(message?.textContent||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+    if(!raw.includes(CLAUDE_NOTE_MARKER))return null;
+    for(let i=claudeSentDrafts.length-1;i>=0;i--){
+      const draft=claudeSentDrafts[i];
+      if(Date.now()-draft.when>3*60*60*1000)continue;
+      const lead=draft.providerText.split('\n\n'+CLAUDE_NOTE_MARKER)[0].replace(/\s+/g,' ').trim();
+      if(lead&&raw.includes(lead.slice(0,Math.min(35,lead.length))))return draft;
+    }
+    return null;
+  }
+  function draftTextTarget(message,draft){
+    const lead=draft.providerText.split('\n\n'+CLAUDE_NOTE_MARKER)[0].replace(/\s+/g,' ').trim();
+    const candidates=[message,...message.querySelectorAll('div,article,section,p,span,blockquote')].filter(el=>{
+      if(el.closest?.('#incognix-claude-root'))return false;
+      const text=(el.textContent||'').replace(/\s+/g,' ');
+      if(!text.includes(CLAUDE_NOTE_MARKER)||!text.includes(lead.slice(0,Math.min(35,lead.length))))return false;
+      const r=el.getBoundingClientRect();
+      return r.width>15&&r.height>7&&!el.querySelector('button,input,textarea,[contenteditable="true"]');
+    });
+    const inline=el=>/^(inline|contents)/.test(getComputedStyle(el).display)?1:0;
+    candidates.sort((a,b)=>inline(a)-inline(b)||(a.textContent||'').length-(b.textContent||'').length);
+    return candidates[0]||message;
+  }
+  function textIsland(node,section){
+    let el=node.parentElement;
+    while(el&&el!==section){
+      if(/^(P|LI|PRE|BLOCKQUOTE|H[1-6])$/.test(el.tagName))return el;
+      el=el.parentElement;
+    }
+    el=node.parentElement;
+    while(el&&el!==section){
+      const r=el.getBoundingClientRect();
+      if(r.width>10&&r.height>8&&r.height<440&&!el.querySelector('button,input,textarea,[contenteditable="true"]'))return el;
+      el=el.parentElement;
+    }
+    return section;
+  }
+  function inlineTree(node,depth=0){
+    if(depth>30)return {text:''};
+    if(node.nodeType===Node.TEXT_NODE)return {text:restoreValue(node.nodeValue||'')};
+    if(node.nodeType!==Node.ELEMENT_NODE)return {text:''};
+    if(/^(SCRIPT|STYLE|SVG|BUTTON|INPUT|TEXTAREA|IFRAME|IMG)$/.test(node.tagName))return {text:''};
+    const tag=node.tagName.toLowerCase();
+    return {tag:ALLOWED_INLINE_TAGS.has(tag)?tag:'span',
+      children:[...node.childNodes].slice(0,220).map(child=>inlineTree(child,depth+1))};
+  }
+  function readableStyle(el){
+    const wasMasked=el.classList.contains('incognix-private-text-mask');
+    if(wasMasked)el.classList.remove('incognix-private-text-mask');
+    const computed=getComputedStyle(el);
+    const keys=['color','fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing','textAlign','textTransform','direction','paddingTop','paddingBottom','paddingLeft','paddingRight'];
+    const style={};for(const key of keys)style[key]=computed[key];
+    if(wasMasked)el.classList.add('incognix-private-text-mask');
+    return style;
+  }
+  function mirrorData(target,tree){
+    return {tree,style:readableStyle(target)};
+  }
+  function removePrivateMirror(target){
+    const entry=privateMirrors.get(target);if(!entry)return;
+    entry.frame.remove();
+    if(target.isConnected){
+      target.classList.remove('incognix-private-text-mask');
+      target.style.minHeight=entry.originalMinHeight;
+      target.style.height=entry.originalHeight;
+      target.style.maxHeight=entry.originalMaxHeight;
+      target.style.overflow=entry.originalOverflow;
+    }
+    privateMirrors.delete(target);
+    chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_REMOVE',id:entry.id}).catch(()=>{});
+  }
+  function ensurePrivateMirror(target,tree,userDraft=false){
+    if(!target?.isConnected)return;
+    const data=mirrorData(target,tree);
+    const fingerprint=JSON.stringify(data);
+    let entry=privateMirrors.get(target);
+    if(entry&&entry.fingerprint===fingerprint)return;
+    if(!entry){
+      const id=crypto.randomUUID();
+      const frame=document.createElement('iframe');
+      frame.title='Incognix privately restored text';
+      frame.setAttribute('sandbox','allow-scripts allow-same-origin');
+      frame.setAttribute('aria-label','Privately restored chat text');
+      frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
+      frame.style.cssText='position:fixed;left:0;top:0;z-index:2147483638;border:0;background:transparent;overflow:hidden;pointer-events:none;visibility:hidden;';
+      entry={id,frame,fingerprint:'',revision:0,ready:false,userDraft,
+        originalMinHeight:target.style.minHeight,originalHeight:target.style.height,
+        originalMaxHeight:target.style.maxHeight,originalOverflow:target.style.overflow};
+      privateMirrors.set(target,entry);
+    }
+    entry.fingerprint=fingerprint;entry.userDraft=userDraft;entry.ready=false;entry.frame.style.visibility='hidden';
+    const revision=++entry.revision;
+    chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_PUT',id:entry.id,data}).then(result=>{
+      if(!result?.ok||!privateMirrors.has(target)||entry.revision!==revision)return;
+      if(!entry.frame.isConnected)document.documentElement.appendChild(entry.frame);
+      else entry.frame.contentWindow?.postMessage({type:'INCOGNIX_INLINE_REFRESH',id:entry.id},extensionOrigin);
+      queueMirrorPositions();
+    }).catch(()=>{/* Keep the tokenized provider text visible if the private renderer fails. */});
+  }
+  function scanPrivateMirrors(){
+    mirrorTimer=null;
+    const found=new Set();
+    for(const message of userMessages().slice(-30)){
+      const draft=claudeDraftFor(message);
+      if(!draft)continue;
+      const target=draftTextTarget(message,draft);
+      found.add(target);
+      ensurePrivateMirror(target,{tag:'div',children:[{text:draft.originalText}]},true);
+    }
+    if(Object.keys(activePlaceholderMap).length){
+      const assistantNodes=document.querySelectorAll('.font-claude-response,[data-testid="assistant-message"],.standard-markdown,[class*="font-claude"]');
+      for(const section of assistantNodes){
+        if(!section.isConnected||!ownsToken(section.textContent||''))continue;
+        const walker=document.createTreeWalker(section,NodeFilter.SHOW_TEXT);
+        let node,count=0;
+        while((node=walker.nextNode())&&++count<750){
+          if(!ownsToken(node.nodeValue||''))continue;
+          const target=textIsland(node,section);
+          if(target&&!found.has(target)){
+            found.add(target);
+            ensurePrivateMirror(target,inlineTree(target));
+          }
+        }
       }
     }
+    for(const target of privateMirrors.keys())if(!target.isConnected)removePrivateMirror(target);
+    queueMirrorPositions();
   }
-
+  function schedulePrivateMirrors(){
+    if(mirrorTimer!==null)return;
+    mirrorTimer=setTimeout(scanPrivateMirrors,85);
+  }
   function restoreAllPlaceholdersInPage(map){
     if(map&&typeof map==='object')Object.assign(activePlaceholderMap,map);
-
-    // 1. Restore the original user text, and remove the internal protocol
-    // note even when there were no sensitive entities in this prompt.
-    for(const el of userMessages()){
-      hideClaudeInternalGuide(el);
-      if(Object.keys(activePlaceholderMap).length)restorePlaceholdersInElement(el,activePlaceholderMap);
-    }
-    if(!Object.keys(activePlaceholderMap).length)return;
-
-    // 2. Restore real values in assistant response bubbles
-    const assistantNodes=document.querySelectorAll('.font-claude-response, [data-testid="assistant-message"], .standard-markdown, [class*="font-claude"]');
-    for(const el of assistantNodes){
-      restorePlaceholdersInElement(el,activePlaceholderMap);
+    // The provider page keeps only opaque tokens; all restored display text is
+    // rendered by an extension-origin iframe fetched through extension IPC.
+    schedulePrivateMirrors();
+  }
+  function resizePrivateMirrors(){
+    positionQueued=false;
+    for(const [target,entry] of privateMirrors){
+      if(!target.isConnected){removePrivateMirror(target);continue;}
+      const r=target.getBoundingClientRect();
+      if(!r.width||!r.height||r.bottom<0||r.top>innerHeight){entry.frame.style.visibility='hidden';continue;}
+      let left=Math.max(0,-r.left),right=Math.max(0,r.right-innerWidth);
+      let top=Math.max(0,-r.top),bottom=Math.max(0,r.bottom-innerHeight);
+      for(let anc=target.parentElement;anc&&anc!==document.documentElement;anc=anc.parentElement){
+        const style=getComputedStyle(anc);
+        if(!/(auto|scroll|hidden|clip)/.test(style.overflowY+style.overflowX))continue;
+        const ar=anc.getBoundingClientRect();
+        if(ar.width&&ar.height){top=Math.max(top,ar.top-r.top);bottom=Math.max(bottom,r.bottom-ar.bottom);left=Math.max(left,ar.left-r.left);right=Math.max(right,r.right-ar.right);}
+      }
+      entry.frame.style.visibility=(!entry.ready||top+bottom>=r.height||left+right>=r.width)?'hidden':'visible';
+      entry.frame.style.left=r.left+'px';entry.frame.style.top=r.top+'px';
+      entry.frame.style.width=Math.max(1,r.width)+'px';entry.frame.style.height=Math.max(1,r.height)+'px';
+      entry.frame.style.clipPath=`inset(${Math.max(0,top)}px ${Math.max(0,right)}px ${Math.max(0,bottom)}px ${Math.max(0,left)}px)`;
     }
   }
+  function queueMirrorPositions(){
+    if(positionQueued)return;positionQueued=true;requestAnimationFrame(resizePrivateMirrors);
+  }
+  window.addEventListener('message',event=>{
+    if(event.origin!==extensionOrigin||event.data?.type!=='INCOGNIX_INLINE_MEASURE')return;
+    const found=[...privateMirrors.entries()].find(([,entry])=>entry.id===event.data.id&&entry.frame.contentWindow===event.source);
+    if(!found)return;
+    const [target,entry]=found;
+    entry.ready=true;
+    const height=Number(event.data.height);
+    if(Number.isFinite(height)&&height>0&&height<18000){
+      const nativeHeight=target.getBoundingClientRect().height;
+      if(entry.userDraft){
+        const compactHeight=Math.max(height,parseFloat(getComputedStyle(target).lineHeight)||16);
+        target.style.height=Math.ceil(compactHeight)+'px';
+        target.style.maxHeight=Math.ceil(compactHeight)+'px';
+        target.style.overflow='hidden';
+      }else if(height>nativeHeight+2)target.style.minHeight=Math.ceil(height)+'px';
+    }
+    target.classList.add('incognix-private-text-mask');
+    queueMirrorPositions();
+  });
+  const privateMirrorObserver=new MutationObserver(mutations=>{
+    if(mutations.some(m=>m.type==='characterData'||m.addedNodes?.length||m.removedNodes?.length))schedulePrivateMirrors();
+  });
+  if(document.body)privateMirrorObserver.observe(document.body,{subtree:true,childList:true,characterData:true});
+  document.addEventListener('scroll',queueMirrorPositions,true);
+  window.addEventListener('resize',queueMirrorPositions);
 
   // ── Robust response watcher ───────────────────────────────────────────────
   let watchingForResponse=false;

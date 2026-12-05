@@ -160,16 +160,10 @@ window.addEventListener('message',e=>{
   if(e.data.type==='INCOGNIX_AI_RESPONSE'){
     const responseText=String(e.data.text||'');
     if(!responseText||!activeSessionId)return;
-    if(site!=='claude'){
-      chrome.runtime.sendMessage({type:'INCOGNIX_SECURE_RESTORED',sessionId:activeSessionId,response:responseText}).catch(()=>{});
-      return;
-    }
-    chrome.runtime.sendMessage({type:'INCOGNIX_RESTORE',sessionId:activeSessionId,response:responseText})
-      .then(r=>{
-        if(r?.ok){
-          parent.postMessage({type:'INCOGNIX_RESTORED_RESPONSE',nonce,text:r.restoredText,unresolved:r.unresolved,map:r.map||{}},'*');
-        }
-      }).catch(()=>{});
+    // The broker returns restored values to the isolated content script over
+    // extension IPC. Never broadcast them through the provider page's
+    // observable window.postMessage channel.
+    chrome.runtime.sendMessage({type:'INCOGNIX_SECURE_RESTORED',sessionId:activeSessionId,response:responseText}).catch(()=>{});
   }
 });
 
