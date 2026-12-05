@@ -1308,6 +1308,14 @@
   // values nor serialized text are inserted into provider DOM or page messages.
   const activePlaceholderMap={};
   const privateMirrors=new Map();
+  // Local opt-in only; fixed labels, no payloads/IDs/capabilities, no telemetry.
+  const MIRROR_DIAGNOSTICS=false;
+  let mirrorDiagnosticCount=0;
+  function mirrorDiagnostic(stage,category='ok'){
+    if(MIRROR_DIAGNOSTICS&&mirrorDiagnosticCount++<60)
+      console.debug('[Incognix renderer]',stage,category);
+  }
+  const MIRROR_RETRY_DELAYS=[250,500,1000,2000,4000];
   const sentDrafts=[]; // private browser-process records, never copied into the host page DOM
   const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:';
   function authoredPromptTree(originalText){
@@ -1464,6 +1472,10 @@
       }
       const frame=entry.frame;
       frame.style.visibility=(!entry.ready || topClip+bottomClip>=r.height || leftClip+rightClip>=r.width)?'hidden':'visible';
+      if(entry.positionState!==frame.style.visibility){
+        entry.positionState=frame.style.visibility;
+        mirrorDiagnostic('position',entry.positionState);
+      }
       frame.style.left=r.left+'px';frame.style.top=r.top+'px';
       frame.style.width=Math.max(1,r.width)+'px';frame.style.height=Math.max(1,r.height)+'px';
       frame.style.clipPath=`inset(${Math.max(0,topClip)}px ${Math.max(0,rightClip)}px ${Math.max(0,bottomClip)}px ${Math.max(0,leftClip)}px)`;
@@ -1474,6 +1486,7 @@
   }
   function removePrivateMirror(target){
     const entry=privateMirrors.get(target);if(!entry)return;
+    clearTimeout(entry.retryTimer);
     entry.frame.remove();
     if(target.isConnected){
       target.classList.remove('incognix-private-text-mask');
@@ -1488,8 +1501,44 @@
   function authorizePrivateMirror(entry){
     if(!entry?.frame?.isConnected||!entry.frame.contentWindow)return;
     entry.frame.contentWindow.postMessage({
-      type:'INCOGNIX_INLINE_AUTH',id:entry.id,capability:entry.capability
+      type:'INCOGNIX_INLINE_AUTH',id:entry.id,capability:entry.capability,revision:entry.revision
     },extensionOrigin);
+  }
+  function currentPrivateMirror(target,entry,revision){
+    if(privateMirrors.get(target)!==entry||entry.revision!==revision)return false;
+    if(!target.isConnected||(entry.attached&&!entry.frame.isConnected)){
+      removePrivateMirror(target);
+      return false;
+    }
+    return true;
+  }
+  function attemptPrivateMirror(target,entry){
+    const revision=entry.revision;
+    if(!currentPrivateMirror(target,entry,revision)||
+       entry.readyRevision===revision||entry.attempts>=MIRROR_RETRY_DELAYS.length)return;
+    const attempt=++entry.attempts;
+    // A timer also bounds a hung IPC/ack attempt. Scans cannot multiply attempts.
+    entry.retryTimer=setTimeout(()=>{
+      entry.retryTimer=null;
+      if(!currentPrivateMirror(target,entry,revision)||entry.readyRevision===revision)return;
+      if(entry.attempts>=MIRROR_RETRY_DELAYS.length){
+        mirrorDiagnostic('ready-ack','retry-exhausted');
+        return;
+      }
+      attemptPrivateMirror(target,entry);
+    },MIRROR_RETRY_DELAYS[attempt-1]);
+    mirrorDiagnostic('display-put','attempt');
+    chrome.runtime.sendMessage({
+      type:'INCOGNIX_DISPLAY_PUT',id:entry.id,capability:entry.capability,data:entry.data
+    }).then(result=>{
+      if(!currentPrivateMirror(target,entry,revision)||entry.attempts!==attempt)return;
+      if(!result?.ok){mirrorDiagnostic('display-put','rejected');return;}
+      mirrorDiagnostic('display-put','accepted');
+      if(!entry.frame.isConnected)document.documentElement.appendChild(entry.frame);
+      entry.attached=true;
+      authorizePrivateMirror(entry);
+      queueMirrorPositions();
+    }).catch(()=>{mirrorDiagnostic('display-put','ipc-error');});
   }
   function ensurePrivateMirror(target,originalUserText=null){
     const text=target.textContent||'';
@@ -1509,7 +1558,11 @@
       entry=null;
     }
     if(entry && entry.fingerprint===fingerprint){
-      if(entry.ready)target.classList.add('incognix-private-text-mask');
+      if(entry.readyRevision===entry.revision){
+        target.classList.add('incognix-private-text-mask');
+        return;
+      }
+      if(entry.retryTimer==null)attemptPrivateMirror(target,entry);
       return;
     }
     if(!entry){
@@ -1521,34 +1574,34 @@
       frame.setAttribute('aria-label','Privately restored chat text');
       frame.referrerPolicy='strict-origin';
       frame.style.cssText='position:fixed;left:0;top:0;z-index:2147483638;border:0;background:transparent;overflow:hidden;pointer-events:none;visibility:hidden;';
-      entry={id,capability,frame,fingerprint:'',revision:0,ready:false,attached:false,
+      entry={id,capability,frame,fingerprint:'',revision:0,ready:false,readyRevision:0,attached:false,
+        attempts:0,retryTimer:null,
         userDraft:originalUserText!==null,
         originalMinHeight:target.style.minHeight,originalHeight:target.style.height,
         originalMaxHeight:target.style.maxHeight,originalOverflow:target.style.overflow};
-      frame.addEventListener('load',()=>authorizePrivateMirror(entry));
+      frame.addEventListener('load',()=>{
+        if(!currentPrivateMirror(target,entry,entry.revision))return;
+        mirrorDiagnostic('iframe-load');
+        authorizePrivateMirror(entry);
+      });
       frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
       privateMirrors.set(target,entry);
     }
     entry.fingerprint=fingerprint;
     entry.userDraft=originalUserText!==null;
+    mirrorDiagnostic('target-found');
     // Keep an authenticated mirror painted while a streamed revision is in
     // flight; do not flash the provider's placeholder text between updates.
     if(!entry.ready){
       target.classList.remove('incognix-private-text-mask');
       entry.frame.style.visibility='hidden';
     }
-    const current=++entry.revision;
-    chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_PUT',id:entry.id,capability:entry.capability,data}).then(result=>{
-      if(!result?.ok || privateMirrors.get(target)!==entry || entry.revision!==current)return;
-      // Wait for the extension frame to confirm it has real content before
-      // hiding the provider's redacted fallback text.
-      if(!entry.frame.isConnected)document.documentElement.appendChild(entry.frame);
-      // The load event can fire while this iframe is detached, before its
-      // display record exists. Authenticate again after attachment as well.
-      entry.attached=true;
-      authorizePrivateMirror(entry);
-      queueMirrorPositions();
-    }).catch(()=>{/* Leave native redacted text visible if the frame fails. */});
+    clearTimeout(entry.retryTimer);
+    entry.retryTimer=null;
+    entry.attempts=0;
+    const revision=++entry.revision;
+    entry.data={...data,revision};
+    attemptPrivateMirror(target,entry);
   }
   function scanPrivateMirrors(){
     mirrorTimer=null;
@@ -1592,8 +1645,15 @@
     const entry=[...privateMirrors.entries()].find(([,value])=>value.id===event.data.id&&value.frame.contentWindow===event.source);
     if(!entry)return;
     const [target,record]=entry;
-    record.ready=true;
+    if(!currentPrivateMirror(target,record,record.revision)||
+       event.data.revision!==record.revision)return;
     const h=Number(event.data.height);
+    if(!Number.isFinite(h)||h<=0||h>=18000)return;
+    record.ready=true;
+    record.readyRevision=record.revision;
+    clearTimeout(record.retryTimer);
+    record.retryTimer=null;
+    mirrorDiagnostic('ready-ack','accepted');
     if(Number.isFinite(h)&&h>0&&h<18000){
       const nativeHeight=target.getBoundingClientRect().height;
       if(record.userDraft){

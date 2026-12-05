@@ -317,7 +317,7 @@ test('ChatGPT local display path uses authored prompt and masks provider-visible
   assert(assistantState.includes('.agent-turn'));
   assert(source.includes("button[aria-label]"));
   assert(source.includes('authorizePrivateMirror(entry)'));
-  assert(source.includes('document.documentElement.appendChild(entry.frame);\n      // The load event can fire while this iframe is detached'));
+  assert.match(source,/document\.documentElement\.appendChild\(entry\.frame\);\s*entry\.attached=true;\s*authorizePrivateMirror\(entry\);/);
   assert(source.includes('attached:false'));
   assert(source.includes('new browser-assigned frame ID'));
   assert(source.includes('!leaves.some(leaf=>leaf.includes(match[0]))'));
