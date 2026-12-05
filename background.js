@@ -19,7 +19,7 @@ const activePreview = new Map();
 const pendingReviews = new Map();
 // Cross-origin inline text islands never receive originals from the host-page
 // window bus. Content scripts register a display payload via extension IPC;
-// only an extension-origin inline iframe in the SAME TAB can retrieve it.
+// only its capability-bound renderer frame in the same tab can retrieve it.
 const displayRecords = new Map();
 const DISPLAY_TTL_MS = 3 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 90000;
@@ -225,8 +225,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     try { encoded = JSON.stringify(message.data); } catch {}
     if (!encoded || encoded.length > 240000) { respond({ok:false,error:'Display too large'}); return false; }
     const key = `ixView:${displayTabId}:${message.id}`;
+    const previous = displayRecords.get(key);
+    const sameRenderer = previous?.tabId === displayTabId && previous.capability === message.capability;
     const record = { data: message.data, updated: now(), tabId: displayTabId,
-      capability: message.capability, rendererFrameId: null, rendererDocumentId: null };
+      capability: message.capability,
+      rendererFrameId: sameRenderer ? previous.rendererFrameId : null,
+      rendererDocumentId: sameRenderer ? previous.rendererDocumentId : null };
     displayRecords.set(key, record);
     if (displayRecords.size > 120) {
       const oldest = displayRecords.keys().next().value;

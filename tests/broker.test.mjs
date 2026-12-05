@@ -249,6 +249,9 @@ test('Private inline view data requires its capability-bound renderer frame',asy
     {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:3,documentId:'renderer-doc-1'},resolve));
   assert.equal(allowed.ok,true);
   assert.equal(allowed.data.tree.children[0].text,'Hello Arjun');
+  const update=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_PUT',id:displayId,capability,data:payload},
+    {url:'https://chatgpt.com/c/demo',tab:{id:9},frameId:0,documentId:'provider-doc-9'},resolve));
+  assert.equal(update.ok,true);
   const secondFrame=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId,capability},
     {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:8,documentId:'second-renderer-doc'},resolve));
   assert.equal(secondFrame.ok,false,'a second extension frame in the same tab cannot reuse the capability');
