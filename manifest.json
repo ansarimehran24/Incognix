@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Incognix — Private AI Composer",
   "version": "5.5.0",
-  "description": "Local-first AI privacy composer with shared minimum-disclosure policy, selective semantic scanning, inline restoration and user consent.",
+  "description": "Local-first AI privacy composer with minimum-disclosure protection, local semantic scans, inline restoration, and consent.",
   "minimum_chrome_version": "138",
   "permissions": [
     "storage"

@@ -10,7 +10,7 @@ import { shouldReviewSemantically } from './smart-risk.js';
 import { mergeSpans } from './merge.js';
 import { analyzeLocally, localModelReady, matchAssessments, publicAIError } from './model.js';
 import { toCoreEntities, withNecessity, makeProtectedPrompt, restoreReply } from './workflow.js';
-import { withProviderGuide } from './protocol.js';
+import { withProviderGuide, withoutProviderGuide } from './protocol.js';
 
 const core = globalThis.PrivacyCore;
 const sessions = new Map();
@@ -19,7 +19,7 @@ const activePreview = new Map();
 const pendingReviews = new Map();
 // Cross-origin inline text islands never receive originals from the host-page
 // window bus. Content scripts register a display payload via extension IPC;
-// only an extension-origin inline iframe in the SAME TAB can retrieve it.
+// only its capability-bound renderer frame in the same tab can retrieve it.
 const displayRecords = new Map();
 const DISPLAY_TTL_MS = 3 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 90000;
@@ -168,7 +168,6 @@ async function processText(text, key, progress, ownerTabId, mode, site) {
     sanitizedText: providerText,
     sessionId,
     replacements: prepared.replacements,
-    placeholderMap: session.dummyToReal,
     needApproval: analysis.needApproval,
     entitySummary: analysis.entities.map(e => ({ type: e.type, recommendation: e.recommendation, locked: !e.necessary || e.placeholderSufficient })),
     necessityFailed: false,
@@ -185,7 +184,7 @@ async function applyDecisions(id, decisions, senderTabId) {
   record.session = session;
   record.sanitizedText = preserveTokensInstruction(prepared.sanitized_text);
   await saveSession(id, record);
-  return { sanitizedText: record.sanitizedText, replacements: prepared.replacements, placeholderMap: session.dummyToReal };
+  return { sanitizedText: record.sanitizedText, replacements: prepared.replacements };
 }
 async function restoreResponse(id, text, senderTabId) {
   const record = await getSession(id);
@@ -216,16 +215,22 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   const displayTabId = sender.tab?.id;
   const isProviderContent = displayTabId != null &&
-    /^https:\/\/(?:chatgpt\.com|chat\.openai\.com|gemini\.google\.com)\//.test(sender.url || '');
+    /^https:\/\/(?:claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com)\//.test(sender.url || '');
   if (message?.type === 'INCOGNIX_DISPLAY_PUT') {
-    if (!isProviderContent || typeof message.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.id)) {
+    if (!isProviderContent || typeof message.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.id) ||
+        typeof message.capability !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.capability)) {
       respond({ok:false,error:'Display sender rejected'});return false;
     }
     let encoded;
     try { encoded = JSON.stringify(message.data); } catch {}
     if (!encoded || encoded.length > 240000) { respond({ok:false,error:'Display too large'}); return false; }
     const key = `ixView:${displayTabId}:${message.id}`;
-    const record = { data: message.data, updated: now(), tabId: displayTabId };
+    const previous = displayRecords.get(key);
+    const sameRenderer = previous?.tabId === displayTabId && previous.capability === message.capability;
+    const record = { data: message.data, updated: now(), tabId: displayTabId,
+      capability: message.capability,
+      rendererFrameId: sameRenderer ? previous.rendererFrameId : null,
+      rendererDocumentId: sameRenderer ? previous.rendererDocumentId : null };
     displayRecords.set(key, record);
     if (displayRecords.size > 120) {
       const oldest = displayRecords.keys().next().value;
@@ -245,15 +250,33 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   }
   if (message?.type === 'INCOGNIX_DISPLAY_GET') {
     if (displayTabId == null || !sender.url?.startsWith(chrome.runtime.getURL('inline.html')) ||
-        typeof message.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.id)) {
+        typeof message.id !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.id) ||
+        typeof message.capability !== 'string' || !/^[0-9a-f-]{36}$/i.test(message.capability) ||
+        !Number.isInteger(sender.frameId) || typeof sender.documentId !== 'string') {
       respond({ok:false,error:'Display access rejected'});return false;
     }
     const key = `ixView:${displayTabId}:${message.id}`;
     const read = async () => {
       let record = displayRecords.get(key);
       if (!record) record = (await chrome.storage.session.get(key))[key];
-      if (!record || now()-record.updated > DISPLAY_TTL_MS || record.tabId !== displayTabId)
+      if (!record || now()-record.updated > DISPLAY_TTL_MS || record.tabId !== displayTabId ||
+          record.capability !== message.capability)
         throw Error('Private display expired');
+      // The capability is delivered only to the extension iframe's window;
+      // its public URL contains the record ID, never this secret. Bind the
+      // capability to the browser-assigned frame ID and current document ID.
+      // A same-frame reload can re-authenticate with the capability, but a
+      // second extension iframe in the tab cannot claim the record.
+      if (record.rendererFrameId == null) {
+        record.rendererFrameId = sender.frameId;
+        record.rendererDocumentId = sender.documentId;
+      } else if (record.rendererFrameId !== sender.frameId) {
+        throw Error('Private display frame rejected');
+      } else if (record.rendererDocumentId !== sender.documentId) {
+        record.rendererDocumentId = sender.documentId;
+      }
+      displayRecords.set(key, record);
+      await chrome.storage.session.set({[key]:record}).catch(()=>{});
       return record.data;
     };
     read().then(data=>respond({ok:true,data})).catch(()=>respond({ok:false,error:'Private display unavailable'}));
@@ -352,6 +375,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (tabId == null || !record.sanitizedText?.trim()) throw Error('Protected draft is missing');
       await chrome.tabs.sendMessage(tabId, {
         type: 'INCOGNIX_SECURE_SUBMIT', sanitizedText: record.sanitizedText,
+        displayText: withoutProviderGuide(record.sanitizedText),
         originalText: record.text, map: record.session.dummyToReal
       }, { frameId: 0 });
       return {};

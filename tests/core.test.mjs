@@ -21,6 +21,18 @@ test('candidates for PAN, account, email, Aadhaar and phone match exact source p
   for(const e of candidates) assert.equal(text.slice(e.start,e.end),e.value);
 });
 
+test('formatted Indian mobile numbers are detected exactly without accepting nearby non-phones',()=>{
+  const text='Valid: +91 90000 12345; +91-90000-12345; +91 90000-12345; 90000 12345; 90000-12345; 0 90000 12345; 09000012345. Invalid: +91 12345 67890; +1 90000 12345; 90000 1234; 90000 12345 678; X90000 12345; 90000 12345X.';
+  const expected=['+91 90000 12345','+91-90000-12345','+91 90000-12345','90000 12345','90000-12345','0 90000 12345','09000012345'];
+  const regexPhones=detectRegex(text).filter(e=>e.type==='PHONE');
+  assert.deepEqual(regexPhones.map(e=>e.value),expected);
+  for(const e of regexPhones)assert.equal(text.slice(e.start,e.end),e.value);
+
+  const corePhones=core.mergeDetected(text,[]).filter(e=>e.type==='PHONE');
+  assert.deepEqual(corePhones.map(e=>e.text),expected);
+  for(const e of corePhones)assert.equal(text.slice(e.start,e.end),e.text);
+});
+
 test('generic context extracts names, ages, DOB, salary without hardcoding names or values',()=>{
   const text='My name is Mira Kulkarni. My age is 27. DOB: 03/04/1999. My salary is ₹85,000 per month.';
   const found=detectContext(text);
@@ -44,6 +56,16 @@ test('placeholders preserve original input and restore exact values in reply',()
   assert(!p.sanitized_text.includes('ABCDE1234F'));
   assert.equal(restoreReply(core,p.session,p.sanitized_text).text,raw);
   assert.equal(p.replacements,3);
+});
+
+test('verbatim echoed owned tokens restore while unmatched and foreign tokens remain unchanged',()=>{
+  const original='Mira Example';
+  const p=createPrompt(`My name is ${original}.`);
+  const owned=Object.keys(p.session.dummyToReal)[0];
+  const foreign='[PRIVATE_PERSON_9_ABCDEF]';
+  const response=`The name is ${owned}. Unknown ${foreign}.`;
+  const restored=restoreReply(core,p.session,response);
+  assert.equal(restored.text,`The name is ${original}. Unknown ${foreign}.`);
 });
 
 test('same exact value uses same token, separate sessions produce fresh random tokens',()=>{

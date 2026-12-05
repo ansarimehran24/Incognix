@@ -983,20 +983,21 @@
   function newPostedMessage(baseline,text){
     const expected=normalized(text);
     if(!expected)return false;
-    if(userMessages().some(el=>{
+    const posted=userMessages().find(el=>{
       const value=normalized(el.innerText||el.textContent);
       return (value===expected || value.includes(expected)) && baseline.users.get(el)!==value;
-    }))return true;
+    });
+    if(posted)return posted;
     // More conservative fallback for a DOM change: require a NEW exact-match
     // leaf in the conversation outside all compose/popup controls.
-    return postedTextLeaves().some(el=>{
+    return postedTextLeaves().find(el=>{
       const value=normalized(el.textContent||'');
       return value===expected && baseline.leaves.get(el)!==value;
-    });
+    })||null;
   }
   function assistantState(){
     const nodes=site==='chatgpt'
-      ? '[data-message-author-role="assistant"], [data-testid="assistant-message"]'
+      ? '[data-message-author-role="assistant"], [data-testid="assistant-message"], .agent-turn'
       : 'model-response, .model-response-text, [data-message-author="model"]';
     const assistant=document.querySelectorAll(nodes).length;
     const working=[...document.querySelectorAll('button[aria-label]')].some(b=>
@@ -1076,7 +1077,7 @@
     }
     return null;
   }
-  async function deliver(text, originalText, map){
+  async function deliver(text, originalText, map, displayText=''){
     if(delivering)return;
     if(!enabled){emit({type:'INCOGNIX_DELIVERY_RESULT',ok:false,message:'Incognix is OFF; private text was not sent'});return;}
     if(!text?.trim() && !privateImages.length){
@@ -1099,6 +1100,7 @@
       const assistantBefore=assistantState();
       const originalPath=location.pathname;
       const imagesBeingSent=[...privateImages];
+      let postedSection=null;
       let withAttachments=imagesBeingSent.length>0||hasComposerAttachment(original);
       if(imagesBeingSent.length){
         // Select images only NOW, after explicit Send. Before this point the
@@ -1159,7 +1161,10 @@
       let confirmed=false;
       for(let i=0;i<110;i++){
         await wait(100);
-        if(text?.trim() && newPostedMessage(baseline,text)){confirmed=true;break;}
+        if(text?.trim()){
+          const posted=newPostedMessage(baseline,text);
+          if(posted){postedSection=posted;confirmed=true;break;}
+        }
         if(!text?.trim() && imagesBeingSent.length && userMessages().some(el=>!baseline.users.has(el))){
           confirmed=true;break;
         }
@@ -1200,8 +1205,10 @@
         renderPrivateImages();
       }
       if(site==='chatgpt'){
-        const latest=userMessages().find(el=>!baseline.users.has(el)&&normalized(el.innerText||el.textContent).includes(normalized(text)));
+        const latest=postedSection?.isConnected?postedSection:
+          userMessages().find(el=>!baseline.users.has(el)&&normalized(el.innerText||el.textContent).includes(normalized(text)));
         if(latest){
+          postedSection=latest;
           // A newly posted message can appear directly against the fixed
           // composer. Align it inside the conversation rather than the bar.
           const scroller=(()=>{for(let n=latest.parentElement;n;n=n.parentElement){const st=getComputedStyle(n);if(/auto|scroll/.test(st.overflowY)&&n.scrollHeight>n.clientHeight+20)return n;}return null;})();
@@ -1213,7 +1220,7 @@
       // The provider still receives `text` (sanitized + internal protocol note).
       // The local mirror paints `originalText` over that provider-owned text.
       if(text?.trim() && typeof originalText==='string' && originalText.trim()){
-        rememberPrivateSentText(text,originalText);
+        rememberPrivateSentText(originalText,displayText,postedSection);
       }
       if(map&&typeof map==='object')Object.assign(activePlaceholderMap,map);
       // Immediately restore placeholders in the user's posted prompt on screen
@@ -1256,7 +1263,7 @@
     }
     if(msg?.type==='INCOGNIX_SECURE_SUBMIT'){
       if(msg.map&&typeof msg.map==='object')Object.assign(activePlaceholderMap,msg.map);
-      void deliver(msg.sanitizedText,msg.originalText,msg.map);
+      void deliver(msg.sanitizedText,msg.originalText,msg.map,msg.displayText);
     }
     if(msg?.type==='INCOGNIX_SECURE_RESTORED'){
       if(msg.map&&typeof msg.map==='object')Object.assign(activePlaceholderMap,msg.map);
@@ -1301,37 +1308,58 @@
   // values nor serialized text are inserted into provider DOM or page messages.
   const activePlaceholderMap={};
   const privateMirrors=new Map();
+  // Local opt-in only; fixed labels, no payloads/IDs/capabilities, no telemetry.
+  const MIRROR_DIAGNOSTICS=false;
+  let mirrorDiagnosticCount=0;
+  function mirrorDiagnostic(stage,category='ok'){
+    if(MIRROR_DIAGNOSTICS&&mirrorDiagnosticCount++<60)
+      console.debug('[Incognix renderer]',stage,category);
+  }
+  const MIRROR_RETRY_DELAYS=[250,500,1000,2000,4000];
   const sentDrafts=[]; // private browser-process records, never copied into the host page DOM
   const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:';
-  function rememberPrivateSentText(providerText,originalText){
-    sentDrafts.push({providerText,originalText,when:Date.now(),path:location.pathname});
+  function authoredPromptTree(originalText){
+    return {tag:'div',children:[{text:originalText}]};
+  }
+  function rememberPrivateSentText(originalText,displayText,section){
+    sentDrafts.push({displayText,originalText,section,when:Date.now(),path:location.pathname});
     if(sentDrafts.length>40)sentDrafts.splice(0,sentDrafts.length-40);
   }
+  const normalizeDisplayText=value=>String(value||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
   function displayedByProvider(node){
-    return (node?.innerText || node?.textContent || '').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+    return normalizeDisplayText(node?.innerText || node?.textContent || '');
   }
   function findSentDraft(section){
     if(!section?.isConnected || !section.textContent?.includes(NOTE_MARKER))return null;
-    const full=displayedByProvider(section);
+    const candidates=[section,...section.querySelectorAll('div,article,section,p,span,blockquote')];
     for(let i=sentDrafts.length-1;i>=0;i--){
       const draft=sentDrafts[i];
       if(Date.now()-draft.when>3*60*60*1000)continue;
-      const lead=draft.providerText.split('\n\n'+NOTE_MARKER)[0].replace(/\s+/g,' ').trim();
-      if(lead && full.includes(lead.slice(0,Math.min(35,lead.length))))return draft;
+      if(draft.section===section)return draft;
+      const expected=normalizeDisplayText(draft.displayText);
+      if(expected && candidates.some(candidate=>{
+        const full=displayedByProvider(candidate);
+        const markerAt=full.lastIndexOf(NOTE_MARKER);
+        return markerAt>=0 && normalizeDisplayText(full.slice(0,markerAt))===expected;
+      }))return draft;
     }
     return null;
   }
   function sentTextTarget(section,draft){
     // ChatGPT's bubble is usually an inner .whitespace-pre-wrap element;
     // other layouts use a nested div wrapping multiple formatted paragraphs.
-    // Select the smallest visible text-only subtree that contains both the
-    // prompt and its instruction. Never cover the edit/copy/action toolbar.
-    const lead=draft.providerText.split('\n\n'+NOTE_MARKER)[0].replace(/\s+/g,' ').trim();
+    // Prefer the captured posted-message node. Re-rendered/older nodes fall
+    // back to an exact sanitized prompt prefix and the appended guide marker.
+    const expected=normalizeDisplayText(draft.displayText);
+    const sectionIsBound=draft.section===section;
     const candidates=[section,...section.querySelectorAll('div,article,section,p,span,blockquote')];
     const eligible=candidates.filter(el=>{
       if(el.closest?.('#incognix-multisite-root'))return false;
       const text=displayedByProvider(el);
-      if(!text.includes(NOTE_MARKER) || !text.includes(lead.slice(0,Math.min(35,lead.length))))return false;
+      const markerAt=text.lastIndexOf(NOTE_MARKER);
+      const promptPrefix=markerAt<0?'':normalizeDisplayText(text.slice(0,markerAt));
+      const matchesPrompt=expected&&promptPrefix===expected;
+      if(markerAt<0 || (!matchesPrompt && !(sectionIsBound&&el===section)))return false;
       const r=el.getBoundingClientRect();
       return r.width>15 && r.height>7 && !el.querySelector('button,input,textarea,[contenteditable="true"]');
     });
@@ -1381,6 +1409,29 @@
     return {tag:allowedTags.has(tag)?tag:'span',
       children:[...node.childNodes].slice(0,220).map(child=>islandTree(child,depth+1))};
   }
+  function collectVisibleText(node,parts=[],depth=0){
+    if(depth>30)return parts;
+    if(node.nodeType===Node.TEXT_NODE){parts.push(node.textContent||'');return parts;}
+    if(node.nodeType!==Node.ELEMENT_NODE||/^(SCRIPT|STYLE|SVG|BUTTON|INPUT|TEXTAREA|IFRAME|IMG)$/.test(node.tagName))return parts;
+    for(const child of [...node.childNodes].slice(0,220))collectVisibleText(child,parts,depth+1);
+    return parts;
+  }
+  function flattenTreeText(tree){
+    if(typeof tree.text==='string')return tree.text;
+    return (tree.children||[]).map(flattenTreeText).join('');
+  }
+  function privateIslandTree(target){
+    const leaves=collectVisibleText(target);
+    const visibleText=leaves.join('');
+    tokenPattern.lastIndex=0;
+    const hasSplitOwnedToken=[...visibleText.matchAll(tokenPattern)].some(match=>
+      Object.prototype.hasOwnProperty.call(activePlaceholderMap,match[0])&&
+      !leaves.some(leaf=>leaf.includes(match[0])));
+    const tree=islandTree(target);
+    return hasSplitOwnedToken
+      ? {tag:'div',children:[{text:restoredValue(flattenTreeText(tree))}]}
+      : tree;
+  }
   function readableStyle(el){
     // Read unmasked typography. Important: a re-render can overwrite styles.
     const wasMasked=el.classList.contains('incognix-private-text-mask');
@@ -1393,10 +1444,11 @@
   }
   function privateMessageRoots(){
     const user=userMessages().slice(-30);
+    const posted=sentDrafts.map(draft=>draft.section).filter(section=>section?.isConnected);
     const assistant=site==='chatgpt'
-      ? [...document.querySelectorAll('[data-message-author-role="assistant"],[data-testid="assistant-message"]')].slice(-30)
+      ? [...document.querySelectorAll('[data-message-author-role="assistant"],[data-testid="assistant-message"],.agent-turn')].slice(-30)
       : [...document.querySelectorAll('model-response,[data-message-author="model"],[data-testid="model-response"]')].slice(-30);
-    return [...new Set([...user,...assistant])];
+    return [...new Set([...user,...posted,...assistant])];
   }
   function resizeMirrorPositions(){
     positionQueued=false;
@@ -1420,6 +1472,10 @@
       }
       const frame=entry.frame;
       frame.style.visibility=(!entry.ready || topClip+bottomClip>=r.height || leftClip+rightClip>=r.width)?'hidden':'visible';
+      if(entry.positionState!==frame.style.visibility){
+        entry.positionState=frame.style.visibility;
+        mirrorDiagnostic('position',entry.positionState);
+      }
       frame.style.left=r.left+'px';frame.style.top=r.top+'px';
       frame.style.width=Math.max(1,r.width)+'px';frame.style.height=Math.max(1,r.height)+'px';
       frame.style.clipPath=`inset(${Math.max(0,topClip)}px ${Math.max(0,rightClip)}px ${Math.max(0,bottomClip)}px ${Math.max(0,leftClip)}px)`;
@@ -1430,6 +1486,7 @@
   }
   function removePrivateMirror(target){
     const entry=privateMirrors.get(target);if(!entry)return;
+    clearTimeout(entry.retryTimer);
     entry.frame.remove();
     if(target.isConnected){
       target.classList.remove('incognix-private-text-mask');
@@ -1441,6 +1498,48 @@
     privateMirrors.delete(target);
     chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_REMOVE',id:entry.id}).catch(()=>{});
   }
+  function authorizePrivateMirror(entry){
+    if(!entry?.frame?.isConnected||!entry.frame.contentWindow)return;
+    entry.frame.contentWindow.postMessage({
+      type:'INCOGNIX_INLINE_AUTH',id:entry.id,capability:entry.capability,revision:entry.revision
+    },extensionOrigin);
+  }
+  function currentPrivateMirror(target,entry,revision){
+    if(privateMirrors.get(target)!==entry||entry.revision!==revision)return false;
+    if(!target.isConnected||(entry.attached&&!entry.frame.isConnected)){
+      removePrivateMirror(target);
+      return false;
+    }
+    return true;
+  }
+  function attemptPrivateMirror(target,entry){
+    const revision=entry.revision;
+    if(!currentPrivateMirror(target,entry,revision)||
+       entry.readyRevision===revision||entry.attempts>=MIRROR_RETRY_DELAYS.length)return;
+    const attempt=++entry.attempts;
+    // A timer also bounds a hung IPC/ack attempt. Scans cannot multiply attempts.
+    entry.retryTimer=setTimeout(()=>{
+      entry.retryTimer=null;
+      if(!currentPrivateMirror(target,entry,revision)||entry.readyRevision===revision)return;
+      if(entry.attempts>=MIRROR_RETRY_DELAYS.length){
+        mirrorDiagnostic('ready-ack','retry-exhausted');
+        return;
+      }
+      attemptPrivateMirror(target,entry);
+    },MIRROR_RETRY_DELAYS[attempt-1]);
+    mirrorDiagnostic('display-put','attempt');
+    chrome.runtime.sendMessage({
+      type:'INCOGNIX_DISPLAY_PUT',id:entry.id,capability:entry.capability,data:entry.data
+    }).then(result=>{
+      if(!currentPrivateMirror(target,entry,revision)||entry.attempts!==attempt)return;
+      if(!result?.ok){mirrorDiagnostic('display-put','rejected');return;}
+      mirrorDiagnostic('display-put','accepted');
+      if(!entry.frame.isConnected)document.documentElement.appendChild(entry.frame);
+      entry.attached=true;
+      authorizePrivateMirror(entry);
+      queueMirrorPositions();
+    }).catch(()=>{mirrorDiagnostic('display-put','ipc-error');});
+  }
   function ensurePrivateMirror(target,originalUserText=null){
     const text=target.textContent||'';
     if(originalUserText===null && !ownsToken(text))return;
@@ -1448,39 +1547,61 @@
     // Outbound prompts are shown EXACTLY as typed. This also hides the appended
     // protocol note, including when no sensitive entity was detected at all.
     const tree=originalUserText!==null
-      ? {tag:'div',children:[{text:originalUserText}]} : islandTree(target);
+      ? authoredPromptTree(originalUserText) : privateIslandTree(target);
     const data={tree,style};
     const fingerprint=JSON.stringify(data);
     let entry=privateMirrors.get(target);
-    if(entry && entry.fingerprint===fingerprint)return;
+    if(entry?.attached && !entry.frame.isConnected){
+      // A detached/recreated iframe gets a new capability and record ID so the
+      // broker can bind the replacement to its new browser-assigned frame ID.
+      removePrivateMirror(target);
+      entry=null;
+    }
+    if(entry && entry.fingerprint===fingerprint){
+      if(entry.readyRevision===entry.revision){
+        target.classList.add('incognix-private-text-mask');
+        return;
+      }
+      if(entry.retryTimer==null)attemptPrivateMirror(target,entry);
+      return;
+    }
     if(!entry){
       const id=crypto.randomUUID();
+      const capability=crypto.randomUUID();
       const frame=document.createElement('iframe');
       frame.title='Incognix privately restored text';
       frame.setAttribute('sandbox','allow-scripts allow-same-origin');
       frame.setAttribute('aria-label','Privately restored chat text');
-      frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
+      frame.referrerPolicy='strict-origin';
       frame.style.cssText='position:fixed;left:0;top:0;z-index:2147483638;border:0;background:transparent;overflow:hidden;pointer-events:none;visibility:hidden;';
-      entry={id,frame,fingerprint:'',revision:0,ready:false,
+      entry={id,capability,frame,fingerprint:'',revision:0,ready:false,readyRevision:0,attached:false,
+        attempts:0,retryTimer:null,
         userDraft:originalUserText!==null,
         originalMinHeight:target.style.minHeight,originalHeight:target.style.height,
         originalMaxHeight:target.style.maxHeight,originalOverflow:target.style.overflow};
+      frame.addEventListener('load',()=>{
+        if(!currentPrivateMirror(target,entry,entry.revision))return;
+        mirrorDiagnostic('iframe-load');
+        authorizePrivateMirror(entry);
+      });
+      frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
       privateMirrors.set(target,entry);
     }
     entry.fingerprint=fingerprint;
     entry.userDraft=originalUserText!==null;
-    entry.ready=false;
-    target.classList.remove('incognix-private-text-mask');
-    entry.frame.style.visibility='hidden';
-    const current=++entry.revision;
-    chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_PUT',id:entry.id,data}).then(result=>{
-      if(!result?.ok || !privateMirrors.has(target) || entry.revision!==current)return;
-      // Wait for the extension frame to confirm it has real content before
-      // hiding the provider's redacted fallback text.
-      if(!entry.frame.isConnected)document.documentElement.appendChild(entry.frame);
-      else entry.frame.contentWindow?.postMessage({type:'INCOGNIX_INLINE_REFRESH',id:entry.id},extensionOrigin);
-      queueMirrorPositions();
-    }).catch(()=>{/* Leave native redacted text visible if the frame fails. */});
+    mirrorDiagnostic('target-found');
+    // Keep an authenticated mirror painted while a streamed revision is in
+    // flight; do not flash the provider's placeholder text between updates.
+    if(!entry.ready){
+      target.classList.remove('incognix-private-text-mask');
+      entry.frame.style.visibility='hidden';
+    }
+    clearTimeout(entry.retryTimer);
+    entry.retryTimer=null;
+    entry.attempts=0;
+    const revision=++entry.revision;
+    entry.data={...data,revision};
+    attemptPrivateMirror(target,entry);
   }
   function scanPrivateMirrors(){
     mirrorTimer=null;
@@ -1499,9 +1620,8 @@
       const walker=document.createTreeWalker(section,NodeFilter.SHOW_TEXT);
       let node,scanned=0;
       while((node=walker.nextNode())&&++scanned<750){
-        if(!ownsToken(node.textContent||''))continue;
         const target=findTextIsland(node,section);
-        if(target && !found.has(target)){
+        if(target && !found.has(target) && ownsToken(target.textContent||'')){
           found.add(target);
           ensurePrivateMirror(target);
         }
@@ -1525,8 +1645,15 @@
     const entry=[...privateMirrors.entries()].find(([,value])=>value.id===event.data.id&&value.frame.contentWindow===event.source);
     if(!entry)return;
     const [target,record]=entry;
-    record.ready=true;
+    if(!currentPrivateMirror(target,record,record.revision)||
+       event.data.revision!==record.revision)return;
     const h=Number(event.data.height);
+    if(!Number.isFinite(h)||h<=0||h>=18000)return;
+    record.ready=true;
+    record.readyRevision=record.revision;
+    clearTimeout(record.retryTimer);
+    record.retryTimer=null;
+    mirrorDiagnostic('ready-ack','accepted');
     if(Number.isFinite(h)&&h>0&&h<18000){
       const nativeHeight=target.getBoundingClientRect().height;
       if(record.userDraft){

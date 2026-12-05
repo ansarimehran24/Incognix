@@ -133,6 +133,10 @@ test('sensitive delivery occurs over extension tabs channel, not page window mes
   const delivered=sentMessages.findLast(m=>m.type==='INCOGNIX_SECURE_SUBMIT');
   assert(delivered);
   assert(!delivered.sanitizedText.includes('Arya'));
+  assert(delivered.sanitizedText.includes('INCOGNIX_INTERNAL_FORMAT_GUIDE:'));
+  assert.equal(delivered.displayText,response.sanitizedText.slice(0,response.sanitizedText.lastIndexOf('\n\nINCOGNIX_INTERNAL_FORMAT_GUIDE:')));
+  assert(!delivered.displayText.includes('INCOGNIX_INTERNAL_FORMAT_GUIDE:'));
+  assert(!delivered.displayText.includes('Treat [PRIVATE_...] tokens'));
   assert(delivered.originalText.includes('Arya'));
   assert.equal(Object.values(delivered.map)[0],'Arya');
   const restored=await ask('INCOGNIX_SECURE_RESTORED',{sessionId:response.sessionId,response:response.sanitizedText});
@@ -231,22 +235,33 @@ test('Smart mode preserves fast writing path and asks only for value-dependent c
   scanMode='deep';
 });
 
-test('Private inline view data is inaccessible to provider pages and another tab',async()=>{
+test('Private inline view data requires its capability-bound renderer frame',async()=>{
   const displayId='11111111-2222-4333-8444-555555555555';
+  const capability='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const payload={tree:{tag:'p',children:[{text:'Hello Arjun'}]},style:{color:'white'}};
-  const put=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_PUT',id:displayId,data:payload},
-    {url:'https://chatgpt.com/c/demo',tab:{id:9}},resolve));
+  const put=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_PUT',id:displayId,capability,data:payload},
+    {url:'https://chatgpt.com/c/demo',tab:{id:9},frameId:0,documentId:'provider-doc-9'},resolve));
   assert.equal(put.ok,true);
   const attempted=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId},
-    {url:'https://chatgpt.com/c/demo',tab:{id:9}},resolve));
+    {url:'https://chatgpt.com/c/demo',tab:{id:9},frameId:0,documentId:'provider-doc-9'},resolve));
   assert.equal(attempted.ok,false);
   const other=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId},
-    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:4}},resolve));
+    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:7,documentId:'provider-created-frame'},resolve));
   assert.equal(other.ok,false);
-  const allowed=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId},
-    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9}},resolve));
+  const allowed=await new Promise(resolve=>globalThis._ixListener(
+    {type:'INCOGNIX_DISPLAY_GET',id:displayId,capability},
+    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:3,documentId:'renderer-doc-1'},resolve));
   assert.equal(allowed.ok,true);
   assert.equal(allowed.data.tree.children[0].text,'Hello Arjun');
+  const update=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_PUT',id:displayId,capability,data:payload},
+    {url:'https://chatgpt.com/c/demo',tab:{id:9},frameId:0,documentId:'provider-doc-9'},resolve));
+  assert.equal(update.ok,true);
+  const secondFrame=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId,capability},
+    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:8,documentId:'second-renderer-doc'},resolve));
+  assert.equal(secondFrame.ok,false,'a second extension frame in the same tab cannot reuse the capability');
+  const reloadedDocument=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId,capability},
+    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:3,documentId:'renderer-doc-2'},resolve));
+  assert.equal(reloadedDocument.ok,true,'the original iframe can re-authenticate after a document reload');
 });
 
 test('Claude Smart now requests the same DOB consent while keeping PAN locked',async()=>{
@@ -287,8 +302,26 @@ test('all three providers receive hidden preservation instructions, even with no
 test('ChatGPT local display path uses authored prompt and masks provider-visible guide',async()=>{
   const {readFileSync}=await import('node:fs');
   const source=readFileSync(new URL('../content-multisite.js',import.meta.url),'utf8');
-  assert(source.includes('rememberPrivateSentText(text,originalText)'));
+  assert(source.includes('rememberPrivateSentText(originalText,displayText,postedSection)'));
   assert(source.includes('ensurePrivateMirror(target,draft.originalText)'));
+  assert(source.includes('normalizeDisplayText(full.slice(0,markerAt))===expected'));
+  assert(source.includes('if(draft.section===section)return draft'));
+  assert(source.includes('const posted=userMessages().find'));
+  assert(source.includes('const posted=sentDrafts.map(draft=>draft.section)'));
+  assert(source.includes('newPostedMessage(baseline,text)'));
+  assert(source.includes('const markerAt=full.lastIndexOf(NOTE_MARKER)'));
+  assert(source.includes('authoredPromptTree(originalUserText)'));
+  assert(source.includes('hasSplitOwnedToken'));
+  assert(source.includes(',.agent-turn'));
+  const assistantState=source.slice(source.indexOf('  function assistantState()'),source.indexOf('  function hasComposerAttachment('));
+  assert(assistantState.includes('.agent-turn'));
+  assert(source.includes("button[aria-label]"));
+  assert(source.includes('authorizePrivateMirror(entry)'));
+  assert.match(source,/document\.documentElement\.appendChild\(entry\.frame\);\s*entry\.attached=true;\s*authorizePrivateMirror\(entry\);/);
+  assert(source.includes('attached:false'));
+  assert(source.includes('new browser-assigned frame ID'));
+  assert(source.includes('!leaves.some(leaf=>leaf.includes(match[0]))'));
+  assert(source.includes('restoredValue(flattenTreeText(tree))'));
   assert(source.includes("const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:'"));
   assert(source.includes('target.classList.add(\'incognix-private-text-mask\')'));
   assert(source.includes('target.style.maxHeight'));
@@ -296,8 +329,85 @@ test('ChatGPT local display path uses authored prompt and masks provider-visible
   const claude=readFileSync(new URL('../content-claude.js',import.meta.url),'utf8');
   assert(claude.includes('showSecureClaudeReview'));
   assert(claude.includes('hideClaudeInternalGuide'));
+  assert(claude.includes("msg?.type==='INCOGNIX_SECURE_RESTORED'"));
+  assert(!claude.includes("e.data.type==='INCOGNIX_RESTORED_RESPONSE'"));
+  assert(!claude.includes('restorePlaceholdersInElement('));
+  const composer=readFileSync(new URL('../composer.js',import.meta.url),'utf8');
+  assert(composer.includes("type:'INCOGNIX_SECURE_RESTORED'"));
+  assert(!composer.includes("parent.postMessage({type:'INCOGNIX_RESTORED_RESPONSE'"));
+  const background=readFileSync(new URL('../background.js',import.meta.url),'utf8');
+  assert(background.includes('claude\\.ai'));
 });
 
+test('posted user-message binding survives provider text formatting changes',async()=>{
+  const [{readFileSync},{runInNewContext}]=await Promise.all([import('node:fs'),import('node:vm')]);
+  const source=readFileSync(new URL('../content-multisite.js',import.meta.url),'utf8');
+  const start=source.indexOf('  const normalizeDisplayText=');
+  const end=source.indexOf('  function sentTextTarget(',start);
+  assert(start>=0&&end>start,'expected the posted-message matching helpers');
+  const script=`
+    const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:';
+    const section={isConnected:true,textContent:'rendered text INCOGNIX_INTERNAL_FORMAT_GUIDE: instructions',
+      innerText:'rendered text INCOGNIX_INTERNAL_FORMAT_GUIDE: instructions',querySelectorAll:()=>[]};
+    const sentDrafts=[{section,displayText:'different sanitized serialization',
+      originalText:'authored text',when:Date.now()}];
+    ${source.slice(start,end)}
+    findSentDraft(section);
+  `;
+  const result=runInNewContext(script);
+  assert.equal(result.originalText,'authored text');
+});
+
+test('posted ChatGPT display tree contains only the authored prompt, not the full provider guide',async()=>{
+  const [{readFileSync},{runInNewContext},{PROTOCOL_GUIDE,PROTOCOL_MARKER,withProviderGuide}]=await Promise.all([
+    import('node:fs'),import('node:vm'),import('../protocol.js')
+  ]);
+  const source=readFileSync(new URL('../content-multisite.js',import.meta.url),'utf8');
+  const start=source.indexOf('  function authoredPromptTree(');
+  const end=source.indexOf('  function rememberPrivateSentText(',start);
+  assert(start>=0&&end>start,'expected the authored prompt display-tree helper');
+  const authored='Please greet Mira Example and include +91 90000 12345.';
+  const providerWire=withProviderGuide('Please greet [PRIVATE_PERSON_1_ABCDEF] and include [PRIVATE_PHONE_1_A1B2C3].');
+  assert(providerWire.includes(PROTOCOL_GUIDE));
+  const tree=runInNewContext(`${source.slice(start,end)}\nauthoredPromptTree(authored)`,{authored});
+  const rendered=JSON.stringify(tree);
+  assert.equal(tree.children[0].text,authored);
+  assert(!rendered.includes(PROTOCOL_MARKER));
+  assert(!rendered.includes(PROTOCOL_GUIDE));
+});
+
+test('assistant display tree restores owned tokens split across markup and leaves foreign tokens alone',async()=>{
+  const [{readFileSync},{runInNewContext}]=await Promise.all([
+    import('node:fs'),import('node:vm')
+  ]);
+  const source=readFileSync(new URL('../content-multisite.js',import.meta.url),'utf8');
+  const start=source.indexOf('  const ownsToken=value=>');
+  const end=source.indexOf('  function readableStyle(',start);
+  assert(start>=0&&end>start,'expected the renderer restoration helpers');
+  const owned='[PRIVATE_PERSON_1_ABCDEF]';
+  const text=value=>({nodeType:3,textContent:value});
+  const element=(tag,...childNodes)=>({
+    nodeType:1,tagName:tag.toUpperCase(),childNodes,
+    get textContent(){return childNodes.map(child=>child.textContent||'').join('');}
+  });
+  const root=element('p',
+    element('span',text('[PRIVATE_PERSON_1_ABC')),
+    element('em',text('DEF]')),
+    text(' / [PRIVATE_PERSON_9_ABCDEF]'));
+  const script=`
+    const tokenPattern=/\\[PRIVATE_[A-Z]+_\\d+_[0-9A-F]{6}\\]/g;
+    const allowedTags=new Set(['b','em','span','p']);
+    ${source.slice(start,end)}
+    globalThis.__tree=privateIslandTree(root);
+    globalThis.__tree;
+  `;
+  const result=runInNewContext(script,{
+    root,Node:{TEXT_NODE:3,ELEMENT_NODE:1},
+    activePlaceholderMap:{[owned]:'Mira Example'}
+  });
+  assert.equal(JSON.stringify(result),
+    JSON.stringify({tag:'div',children:[{text:'Mira Example / [PRIVATE_PERSON_9_ABCDEF]'}]}));
+});
 
 test('Smart runs real local inference on unlabelled names with no regex matches', async()=>{
   scanMode='smart';available=true;

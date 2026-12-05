@@ -16,3 +16,16 @@ test('guide asks for literal noun reuse without giving opaque tokens numeric mea
   assert(PROTOCOL_GUIDE.includes('Do not calculate with opaque tokens'));
   assert(PROTOCOL_GUIDE.length<600);
 });
+
+test('display helper removes the appended guide while preserving the exact authored prompt',()=>{
+  const authored='Write a short note to my fictional friend Mira Example.';
+  const displayText=withoutProviderGuide(withProviderGuide(authored));
+  assert.equal(displayText,authored);
+  assert(!displayText.includes(PROTOCOL_MARKER));
+  assert(!displayText.includes('Treat [PRIVATE_...] tokens'));
+});
+
+test('display helper preserves a marker the user actually typed',()=>{
+  const authored=`Quote this marker literally: ${PROTOCOL_MARKER}`;
+  assert.equal(withoutProviderGuide(withProviderGuide(authored)),authored);
+});
