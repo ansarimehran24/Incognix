@@ -1076,7 +1076,7 @@
     }
     return null;
   }
-  async function deliver(text, originalText, map){
+  async function deliver(text, originalText, map, displayText=''){
     if(delivering)return;
     if(!enabled){emit({type:'INCOGNIX_DELIVERY_RESULT',ok:false,message:'Incognix is OFF; private text was not sent'});return;}
     if(!text?.trim() && !privateImages.length){
@@ -1213,7 +1213,7 @@
       // The provider still receives `text` (sanitized + internal protocol note).
       // The local mirror paints `originalText` over that provider-owned text.
       if(text?.trim() && typeof originalText==='string' && originalText.trim()){
-        rememberPrivateSentText(text,originalText);
+        rememberPrivateSentText(originalText,displayText);
       }
       if(map&&typeof map==='object')Object.assign(activePlaceholderMap,map);
       // Immediately restore placeholders in the user's posted prompt on screen
@@ -1256,7 +1256,7 @@
     }
     if(msg?.type==='INCOGNIX_SECURE_SUBMIT'){
       if(msg.map&&typeof msg.map==='object')Object.assign(activePlaceholderMap,msg.map);
-      void deliver(msg.sanitizedText,msg.originalText,msg.map);
+      void deliver(msg.sanitizedText,msg.originalText,msg.map,msg.displayText);
     }
     if(msg?.type==='INCOGNIX_SECURE_RESTORED'){
       if(msg.map&&typeof msg.map==='object')Object.assign(activePlaceholderMap,msg.map);
@@ -1303,35 +1303,39 @@
   const privateMirrors=new Map();
   const sentDrafts=[]; // private browser-process records, never copied into the host page DOM
   const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:';
-  function rememberPrivateSentText(providerText,originalText){
-    sentDrafts.push({providerText,originalText,when:Date.now(),path:location.pathname});
+  function rememberPrivateSentText(originalText,displayText){
+    sentDrafts.push({displayText,originalText,when:Date.now(),path:location.pathname});
     if(sentDrafts.length>40)sentDrafts.splice(0,sentDrafts.length-40);
   }
+  const normalizeDisplayText=value=>String(value||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
   function displayedByProvider(node){
-    return (node?.innerText || node?.textContent || '').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+    return normalizeDisplayText(node?.innerText || node?.textContent || '');
   }
   function findSentDraft(section){
     if(!section?.isConnected || !section.textContent?.includes(NOTE_MARKER))return null;
     const full=displayedByProvider(section);
+    const markerAt=full.lastIndexOf(NOTE_MARKER);
+    if(markerAt<0)return null;
+    const visibleProviderPrompt=normalizeDisplayText(full.slice(0,markerAt));
     for(let i=sentDrafts.length-1;i>=0;i--){
       const draft=sentDrafts[i];
       if(Date.now()-draft.when>3*60*60*1000)continue;
-      const lead=draft.providerText.split('\n\n'+NOTE_MARKER)[0].replace(/\s+/g,' ').trim();
-      if(lead && full.includes(lead.slice(0,Math.min(35,lead.length))))return draft;
+      if(draft.displayText && visibleProviderPrompt===normalizeDisplayText(draft.displayText))return draft;
     }
     return null;
   }
   function sentTextTarget(section,draft){
     // ChatGPT's bubble is usually an inner .whitespace-pre-wrap element;
     // other layouts use a nested div wrapping multiple formatted paragraphs.
-    // Select the smallest visible text-only subtree that contains both the
-    // prompt and its instruction. Never cover the edit/copy/action toolbar.
-    const lead=draft.providerText.split('\n\n'+NOTE_MARKER)[0].replace(/\s+/g,' ').trim();
+    // Match the exact sanitized prompt prefix and marker; the extension display
+    // tree uses originalText, never a trimmed copy of the provider wire text.
+    const expected=normalizeDisplayText(draft.displayText);
     const candidates=[section,...section.querySelectorAll('div,article,section,p,span,blockquote')];
     const eligible=candidates.filter(el=>{
       if(el.closest?.('#incognix-multisite-root'))return false;
       const text=displayedByProvider(el);
-      if(!text.includes(NOTE_MARKER) || !text.includes(lead.slice(0,Math.min(35,lead.length))))return false;
+      const markerAt=text.lastIndexOf(NOTE_MARKER);
+      if(!expected || markerAt<0 || normalizeDisplayText(text.slice(0,markerAt))!==expected)return false;
       const r=el.getBoundingClientRect();
       return r.width>15 && r.height>7 && !el.querySelector('button,input,textarea,[contenteditable="true"]');
     });
@@ -1381,6 +1385,29 @@
     return {tag:allowedTags.has(tag)?tag:'span',
       children:[...node.childNodes].slice(0,220).map(child=>islandTree(child,depth+1))};
   }
+  function collectVisibleText(node,parts=[],depth=0){
+    if(depth>30)return parts;
+    if(node.nodeType===Node.TEXT_NODE){parts.push(node.textContent||'');return parts;}
+    if(node.nodeType!==Node.ELEMENT_NODE||/^(SCRIPT|STYLE|SVG|BUTTON|INPUT|TEXTAREA|IFRAME|IMG)$/.test(node.tagName))return parts;
+    for(const child of [...node.childNodes].slice(0,220))collectVisibleText(child,parts,depth+1);
+    return parts;
+  }
+  function flattenTreeText(tree){
+    if(typeof tree.text==='string')return tree.text;
+    return (tree.children||[]).map(flattenTreeText).join('');
+  }
+  function privateIslandTree(target){
+    const leaves=collectVisibleText(target);
+    const visibleText=leaves.join('');
+    tokenPattern.lastIndex=0;
+    const hasSplitOwnedToken=[...visibleText.matchAll(tokenPattern)].some(match=>
+      Object.prototype.hasOwnProperty.call(activePlaceholderMap,match[0])&&
+      !leaves.some(leaf=>leaf.includes(match[0])));
+    const tree=islandTree(target);
+    return hasSplitOwnedToken
+      ? {tag:'div',children:[{text:restoredValue(flattenTreeText(tree))}]}
+      : tree;
+  }
   function readableStyle(el){
     // Read unmasked typography. Important: a re-render can overwrite styles.
     const wasMasked=el.classList.contains('incognix-private-text-mask');
@@ -1394,7 +1421,7 @@
   function privateMessageRoots(){
     const user=userMessages().slice(-30);
     const assistant=site==='chatgpt'
-      ? [...document.querySelectorAll('[data-message-author-role="assistant"],[data-testid="assistant-message"]')].slice(-30)
+      ? [...document.querySelectorAll('[data-message-author-role="assistant"],[data-testid="assistant-message"],.agent-turn')].slice(-30)
       : [...document.querySelectorAll('model-response,[data-message-author="model"],[data-testid="model-response"]')].slice(-30);
     return [...new Set([...user,...assistant])];
   }
@@ -1448,7 +1475,7 @@
     // Outbound prompts are shown EXACTLY as typed. This also hides the appended
     // protocol note, including when no sensitive entity was detected at all.
     const tree=originalUserText!==null
-      ? {tag:'div',children:[{text:originalUserText}]} : islandTree(target);
+      ? {tag:'div',children:[{text:originalUserText}]} : privateIslandTree(target);
     const data={tree,style};
     const fingerprint=JSON.stringify(data);
     let entry=privateMirrors.get(target);
@@ -1504,9 +1531,8 @@
       const walker=document.createTreeWalker(section,NodeFilter.SHOW_TEXT);
       let node,scanned=0;
       while((node=walker.nextNode())&&++scanned<750){
-        if(!ownsToken(node.textContent||''))continue;
         const target=findTextIsland(node,section);
-        if(target && !found.has(target)){
+        if(target && !found.has(target) && ownsToken(target.textContent||'')){
           found.add(target);
           ensurePrivateMirror(target);
         }

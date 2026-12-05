@@ -85,17 +85,21 @@
   }
   // Pure format checks complement model extraction. They are generic validators,
   // never hardcoded individuals, PANs, user prompts, or sensitive values.
+  function hasUnsupportedInternationalPrefix(text,start) {
+    return /(?:\+\d{1,3}|00[ -]?\d{1,3})[\s-]+$/.test(text.slice(Math.max(0,start-12),start));
+  }
   function detectFormats(text) {
     const findings=[];
     const formats = [
       {type:'EMAIL',rx:/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi},
       {type:'PAN',rx:/\b[A-Z]{5}[0-9]{4}[A-Z]\b/g},
       // Candidate Indian mobile numbers: include international prefix when present.
-      {type:'PHONE',rx:/(?<!\w)(?:\+91[ -]?|0)?[6-9]\d{9}(?!\w)/g},
+      {type:'PHONE',rx:/(?<!\w)(?:\+91[ -]?|0[ -]?)?[6-9]\d{4}[ -]?\d{5}(?![\w]|[ -]\d)/g},
       {type:'AADHAAR',rx:/(?<!\w)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?!\w)/g},
       {type:'IP',rx:/\b(?:\d{1,3}\.){3}\d{1,3}\b/g}
     ];
     for (const f of formats) for (const m of text.matchAll(f.rx)) {
+      if(f.type==='PHONE' && hasUnsupportedInternationalPrefix(text,m.index))continue;
       // IP candidates must be valid IPv4 octets.
       if(f.type==='IP' && m[0].split('.').some(x=>Number(x)>255)) continue;
       findings.push({type:f.type,text:m[0],start:m.index,end:m.index+m[0].length,necessary:false,reason:'Structured identifier; hidden by default.'});

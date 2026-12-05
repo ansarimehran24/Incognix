@@ -6,16 +6,19 @@
 export function detectRegex(text) {
   if (typeof text !== 'string') throw new TypeError('Expected text');
   const found = [];
+  const hasUnsupportedInternationalPrefix = start =>
+    /(?:\+\d{1,3}|00[ -]?\d{1,3})[\s-]+$/.test(text.slice(Math.max(0, start - 12), start));
 
   const patterns = [
     { type: 'EMAIL', pattern: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi },
     { type: 'PAN', pattern: /\b[A-Z]{5}[0-9]{4}[A-Z]\b/g },
     { type: 'AADHAAR', pattern: /(?<!\w)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(?!\w)/g },
-    { type: 'PHONE', pattern: /(?<!\w)(?:\+91[ -]?|0)?[6-9]\d{9}(?!\w)/g }
+    { type: 'PHONE', pattern: /(?<!\w)(?:\+91[ -]?|0[ -]?)?[6-9]\d{4}[ -]?\d{5}(?![\w]|[ -]\d)/g }
   ];
 
   for (const { type, pattern } of patterns) {
     for (const match of text.matchAll(pattern)) {
+      if (type === 'PHONE' && hasUnsupportedInternationalPrefix(match.index)) continue;
       found.push({
         value: match[0],
         type,

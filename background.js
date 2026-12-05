@@ -10,7 +10,7 @@ import { shouldReviewSemantically } from './smart-risk.js';
 import { mergeSpans } from './merge.js';
 import { analyzeLocally, localModelReady, matchAssessments, publicAIError } from './model.js';
 import { toCoreEntities, withNecessity, makeProtectedPrompt, restoreReply } from './workflow.js';
-import { withProviderGuide } from './protocol.js';
+import { withProviderGuide, withoutProviderGuide } from './protocol.js';
 
 const core = globalThis.PrivacyCore;
 const sessions = new Map();
@@ -375,6 +375,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (tabId == null || !record.sanitizedText?.trim()) throw Error('Protected draft is missing');
       await chrome.tabs.sendMessage(tabId, {
         type: 'INCOGNIX_SECURE_SUBMIT', sanitizedText: record.sanitizedText,
+        displayText: withoutProviderGuide(record.sanitizedText),
         originalText: record.text, map: record.session.dummyToReal
       }, { frameId: 0 });
       return {};
