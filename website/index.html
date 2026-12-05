@@ -25,29 +25,35 @@
   <main id="main">
     <section class="hero section-wrap">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="pulse-dot"></span> A more considered way to use AI</p>
-        <h1>Keep the useful.<br><em>Leave out</em> the sensitive.</h1>
-        <p class="hero-intro">Incognix helps reduce sensitive text exposure when you use ChatGPT, Gemini, and Claude. Your draft is checked locally first, with you in control when a real value needs to be shared.</p>
-        <div class="hero-actions"><a class="button button-bright" href="install.html">See how to install <span aria-hidden="true">→</span></a><a class="text-link" href="privacy.html">Read the limitations <span aria-hidden="true">↗</span></a></div>
+        <p class="eyebrow"><span class="pulse-dot"></span> PRIVACY-FIRST PROMPT PROTECTION · CHROME EXTENSION</p>
+        <h1>Keep useful context.<br><em>Share less by default.</em></h1>
+        <p class="hero-intro">Incognix reviews text in your browser before it reaches ChatGPT, Gemini, or Claude. Detected values may be replaced with placeholders, and you stay in control when a real value may be needed.</p>
+        <div class="hero-actions"><a class="button button-bright" href="install.html">Manual installation guide <span aria-hidden="true">→</span></a><a class="text-link" href="privacy.html">Read the privacy details <span aria-hidden="true">↗</span></a></div>
         <div class="hero-note"><span class="note-icon" aria-hidden="true">i</span><span>Development build, not security-audited. Start with fictional test data.</span></div>
       </div>
-      <div class="hero-art" aria-label="Illustration of a private draft being reviewed before it reaches an AI provider" role="img">
-        <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
-        <div class="signal signal-top"><span class="signal-led"></span> LOCAL REVIEW <b>01</b></div>
-        <div class="draft-card">
-          <div class="draft-top"><span class="draft-label"><span class="tiny-lock" aria-hidden="true"></span> YOUR DRAFT</span><span class="draft-menu">···</span></div>
-          <p>Hi, I'm <span class="redact">Mira Shah</span>.<br>Help me write a thoughtful<br>note to my new team.</p>
-          <div class="draft-footer"><span><i class="mini-dot"></i> Checked on this device</span><span class="draft-time">just now</span></div>
+      <div class="hero-preview" role="img" aria-label="Illustrative Incognix preview showing a fictional prompt reviewed locally and represented with a placeholder">
+        <div class="preview-toolbar">
+          <span class="preview-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span> incognix</span>
+          <span class="preview-context">PROTECTED COMPOSER · ILLUSTRATIVE</span>
+          <span class="preview-status"><i></i> LOCAL REVIEW</span>
         </div>
-        <div class="flow-line"><span></span><span></span><span></span></div>
-        <div class="token-card"><span class="token-caption">VALUE HELD BACK</span><span class="token">[PRIVATE_PERSON_1]</span><span class="token-check">✓</span></div>
-        <div class="provider-chip"><span class="provider-glyph">✳</span> AI PROVIDER <span class="chip-arrow">↗</span></div>
-        <div class="art-caption">Your prompt still goes to the provider.<br><strong>Incognix helps reduce what it contains.</strong></div>
-        <div class="art-index">FIG. 01 <span>LOCAL-FIRST FLOW</span></div>
+        <div class="preview-content">
+          <div class="preview-prompt">
+            <span class="preview-label">FICTIONAL SAMPLE · YOUR DRAFT</span>
+            <p>Hi, I'm <span>Mira Shah</span>.<br>Help me write a thoughtful note to my new team.</p>
+            <span class="preview-caption">Text is checked in the extension before sending.</span>
+          </div>
+          <span class="preview-arrow" aria-hidden="true">→</span>
+          <div class="preview-token">
+            <span class="preview-label">PLACEHOLDER IN THE PROMPT</span>
+            <strong>[PRIVATE_PERSON_1_A3F19C]</strong>
+            <span class="preview-caption">Exact tokens may be restored in your view.</span>
+          </div>
+        </div>
+        <div class="preview-footer"><span class="preview-caption">Illustrative flow only · detection can miss sensitive values</span><span class="preview-footer-destination">The prompt still goes to your selected provider.</span></div>
       </div>
-      <div class="hero-bottom"><span>BUILT FOR THE MOMENT BEFORE SEND</span><span class="scroll-cue"><span></span> Scroll to explore</span></div>
     </section>
-    <section class="provider-strip" aria-label="Supported AI providers"><div class="section-wrap provider-inner"><span class="strip-label">WORKS WITH THE TOOLS YOU ALREADY USE</span><div class="provider-list"><span><b class="provider-symbol chatgpt-symbol">✳</b> ChatGPT</span><span><b class="provider-symbol gemini-symbol">✦</b> Gemini</span><span><b class="provider-symbol claude-symbol">◒</b> Claude</span></div></div></section>
+    <section class="provider-strip" aria-label="Compatible AI providers"><div class="section-wrap provider-inner"><span class="strip-label">COMPATIBLE PROVIDER SITES</span><div class="provider-list"><span>ChatGPT</span><span>Gemini</span><span>Claude</span></div></div></section>
     <section class="section-wrap section-intro">
       <div class="section-kicker">01 / THE IDEA</div><div class="intro-content"><h2>Useful answers.<br><em>Less unnecessary exposure.</em></h2><div class="intro-text"><p>AI is at its best when you can bring the context that makes a question yours. That context can include details you would rather not hand over casually.</p><p>Incognix checks text in your browser, replaces detected values with opaque tokens where possible, and gives you a say when a specific value may be needed. It is a layer of care—not a promise of invisibility.</p><a class="arrow-link" href="privacy.html">Understand the privacy model <span>↗</span></a></div></div>
     </section>
