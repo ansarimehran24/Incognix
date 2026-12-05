@@ -40,6 +40,10 @@ Download the [Incognix v5.5.0 developer package](website/downloads/Incognix-v5.5
 6. Click the extension toolbar icon and choose **Initialize & test local AI**. In the newly opened tab click **Initialize & run test**. Wait for the actual local inference result.
 7. If installed/verified, select **Deep** mode and test a fictional unlabelled-person prompt first. **Smart** mode can be used for lower latency with conservative semantic triage. Do not use Fast for confidential material.
 
+### Maintainer package commands
+
+After changing the extension, run `npm run extension:package` to create `website/downloads/Incognix-v<manifest-version>.zip`. It reads the version from `manifest.json` and packages only the extension runtime files. Run `npm run extension:check` to verify the archive matches the current runtime files and that README/website download links use the same version. Run `npm run test:package` to test stale-link detection.
+
 ## How sharing and restoration work
 
 Given the fictional input:
@@ -73,6 +77,7 @@ Requires Node.js; **end users do not need Node.js**.
 ```bash
 npm test
 npm run syntax
+npm run test:package
 npm run benchmark
 python tests/inline-smoke.py
 ```
