@@ -1323,15 +1323,17 @@
   }
   function findSentDraft(section){
     if(!section?.isConnected || !section.textContent?.includes(NOTE_MARKER))return null;
-    const full=displayedByProvider(section);
-    const markerAt=full.lastIndexOf(NOTE_MARKER);
-    if(markerAt<0)return null;
-    const visibleProviderPrompt=normalizeDisplayText(full.slice(0,markerAt));
+    const candidates=[section,...section.querySelectorAll('div,article,section,p,span,blockquote')];
     for(let i=sentDrafts.length-1;i>=0;i--){
       const draft=sentDrafts[i];
       if(Date.now()-draft.when>3*60*60*1000)continue;
       if(draft.section===section)return draft;
-      if(draft.displayText && visibleProviderPrompt===normalizeDisplayText(draft.displayText))return draft;
+      const expected=normalizeDisplayText(draft.displayText);
+      if(expected && candidates.some(candidate=>{
+        const full=displayedByProvider(candidate);
+        const markerAt=full.lastIndexOf(NOTE_MARKER);
+        return markerAt>=0 && normalizeDisplayText(full.slice(0,markerAt))===expected;
+      }))return draft;
     }
     return null;
   }
@@ -1349,7 +1351,7 @@
       const markerAt=text.lastIndexOf(NOTE_MARKER);
       const promptPrefix=markerAt<0?'':normalizeDisplayText(text.slice(0,markerAt));
       const matchesPrompt=expected&&promptPrefix===expected;
-      if(markerAt<0 || (!matchesPrompt && !(sectionIsBound&&(el===section||promptPrefix))))return false;
+      if(markerAt<0 || (!matchesPrompt && !(sectionIsBound&&el===section)))return false;
       const r=el.getBoundingClientRect();
       return r.width>15 && r.height>7 && !el.querySelector('button,input,textarea,[contenteditable="true"]');
     });
@@ -1500,13 +1502,15 @@
     const data={tree,style};
     const fingerprint=JSON.stringify(data);
     let entry=privateMirrors.get(target);
-    if(entry && entry.fingerprint===fingerprint){
-      if(entry.frame.isConnected)return;
-      if(!entry.attached)return; // Initial DISPLAY_PUT has not attached it yet.
+    if(entry?.attached && !entry.frame.isConnected){
       // A detached/recreated iframe gets a new capability and record ID so the
       // broker can bind the replacement to its new browser-assigned frame ID.
       removePrivateMirror(target);
       entry=null;
+    }
+    if(entry && entry.fingerprint===fingerprint){
+      if(entry.ready)target.classList.add('incognix-private-text-mask');
+      return;
     }
     if(!entry){
       const id=crypto.randomUUID();
@@ -1517,22 +1521,25 @@
       frame.setAttribute('aria-label','Privately restored chat text');
       frame.referrerPolicy='strict-origin';
       frame.style.cssText='position:fixed;left:0;top:0;z-index:2147483638;border:0;background:transparent;overflow:hidden;pointer-events:none;visibility:hidden;';
-        entry={id,capability,frame,fingerprint:'',revision:0,ready:false,attached:false,
+      entry={id,capability,frame,fingerprint:'',revision:0,ready:false,attached:false,
         userDraft:originalUserText!==null,
         originalMinHeight:target.style.minHeight,originalHeight:target.style.height,
         originalMaxHeight:target.style.maxHeight,originalOverflow:target.style.overflow};
-        frame.addEventListener('load',()=>authorizePrivateMirror(entry));
-        frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
+      frame.addEventListener('load',()=>authorizePrivateMirror(entry));
+      frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
       privateMirrors.set(target,entry);
     }
     entry.fingerprint=fingerprint;
     entry.userDraft=originalUserText!==null;
-    entry.ready=false;
-    target.classList.remove('incognix-private-text-mask');
-    entry.frame.style.visibility='hidden';
+    // Keep an authenticated mirror painted while a streamed revision is in
+    // flight; do not flash the provider's placeholder text between updates.
+    if(!entry.ready){
+      target.classList.remove('incognix-private-text-mask');
+      entry.frame.style.visibility='hidden';
+    }
     const current=++entry.revision;
     chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_PUT',id:entry.id,capability:entry.capability,data}).then(result=>{
-      if(!result?.ok || !privateMirrors.has(target) || entry.revision!==current)return;
+      if(!result?.ok || privateMirrors.get(target)!==entry || entry.revision!==current)return;
       // Wait for the extension frame to confirm it has real content before
       // hiding the provider's redacted fallback text.
       if(!entry.frame.isConnected)document.documentElement.appendChild(entry.frame);

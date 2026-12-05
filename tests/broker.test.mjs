@@ -304,7 +304,7 @@ test('ChatGPT local display path uses authored prompt and masks provider-visible
   const source=readFileSync(new URL('../content-multisite.js',import.meta.url),'utf8');
   assert(source.includes('rememberPrivateSentText(originalText,displayText,postedSection)'));
   assert(source.includes('ensurePrivateMirror(target,draft.originalText)'));
-  assert(source.includes('visibleProviderPrompt===normalizeDisplayText(draft.displayText)'));
+  assert(source.includes('normalizeDisplayText(full.slice(0,markerAt))===expected'));
   assert(source.includes('if(draft.section===section)return draft'));
   assert(source.includes('const posted=userMessages().find'));
   assert(source.includes('const posted=sentDrafts.map(draft=>draft.section)'));
@@ -348,7 +348,7 @@ test('posted user-message binding survives provider text formatting changes',asy
   const script=`
     const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:';
     const section={isConnected:true,textContent:'rendered text INCOGNIX_INTERNAL_FORMAT_GUIDE: instructions',
-      innerText:'rendered text INCOGNIX_INTERNAL_FORMAT_GUIDE: instructions'};
+      innerText:'rendered text INCOGNIX_INTERNAL_FORMAT_GUIDE: instructions',querySelectorAll:()=>[]};
     const sentDrafts=[{section,displayText:'different sanitized serialization',
       originalText:'authored text',when:Date.now()}];
     ${source.slice(start,end)}
