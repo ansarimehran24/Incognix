@@ -1066,10 +1066,6 @@
     if(e.data.type==='INCOGNIX_ADD_FILES' && enabled) addPrivateImages(e.data.files);
     if(e.data.type==='INCOGNIX_REQUEST_REMOVE_IMAGES' && enabled)clearPrivateImages();
     if(e.data.type==='INCOGNIX_REQUEST_SEND_EMPTY' && enabled && privateImages.length)requestPrivateSend();
-    if(e.data.type==='INCOGNIX_SUBMIT_SANITIZED'){
-      if(e.data.map&&typeof e.data.map==='object')Object.assign(activePlaceholderMap,e.data.map);
-      deliver(e.data.sanitizedText,e.data.originalText,e.data.map);
-    }
     // User consent review requested from composer iframe.
     if(e.data.type==='INCOGNIX_REQUEST_APPROVAL'){
       showApprovalModal(e.data.needApproval||[],(decisions)=>{
@@ -1084,6 +1080,11 @@
   chrome.runtime.onMessage.addListener((msg)=>{
     if(msg?.type==='INCOGNIX_SECURE_REVIEW' && typeof msg.requestId==='string'){
       showSecureClaudeReview(msg.requestId);
+      return;
+    }
+    if(msg?.type==='INCOGNIX_SECURE_SUBMIT' && typeof msg.sanitizedText==='string'){
+      if(msg.map&&typeof msg.map==='object')Object.assign(activePlaceholderMap,msg.map);
+      void deliver(msg.sanitizedText,msg.originalText,msg.map);
       return;
     }
     if(msg?.type==='INCOGNIX_SECURE_RESTORED'){
@@ -1372,20 +1373,25 @@
     if(entry&&entry.fingerprint===fingerprint)return;
     if(!entry){
       const id=crypto.randomUUID();
+      const capability=crypto.randomUUID();
       const frame=document.createElement('iframe');
       frame.title='Incognix privately restored text';
       frame.setAttribute('sandbox','allow-scripts allow-same-origin');
       frame.setAttribute('aria-label','Privately restored chat text');
+      frame.referrerPolicy='strict-origin';
       frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
+      frame.addEventListener('load',()=>{
+        frame.contentWindow?.postMessage({type:'INCOGNIX_INLINE_AUTH',id,capability},extensionOrigin);
+      });
       frame.style.cssText='position:fixed;left:0;top:0;z-index:2147483638;border:0;background:transparent;overflow:hidden;pointer-events:none;visibility:hidden;';
-      entry={id,frame,fingerprint:'',revision:0,ready:false,userDraft,
+      entry={id,capability,frame,fingerprint:'',revision:0,ready:false,userDraft,
         originalMinHeight:target.style.minHeight,originalHeight:target.style.height,
         originalMaxHeight:target.style.maxHeight,originalOverflow:target.style.overflow};
       privateMirrors.set(target,entry);
     }
     entry.fingerprint=fingerprint;entry.userDraft=userDraft;entry.ready=false;entry.frame.style.visibility='hidden';
     const revision=++entry.revision;
-    chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_PUT',id:entry.id,data}).then(result=>{
+    chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_PUT',id:entry.id,capability:entry.capability,data}).then(result=>{
       if(!result?.ok||!privateMirrors.has(target)||entry.revision!==revision)return;
       if(!entry.frame.isConnected)document.documentElement.appendChild(entry.frame);
       else entry.frame.contentWindow?.postMessage({type:'INCOGNIX_INLINE_REFRESH',id:entry.id},extensionOrigin);

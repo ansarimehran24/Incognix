@@ -231,22 +231,30 @@ test('Smart mode preserves fast writing path and asks only for value-dependent c
   scanMode='deep';
 });
 
-test('Private inline view data is inaccessible to provider pages and another tab',async()=>{
+test('Private inline view data requires its capability-bound renderer frame',async()=>{
   const displayId='11111111-2222-4333-8444-555555555555';
+  const capability='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const payload={tree:{tag:'p',children:[{text:'Hello Arjun'}]},style:{color:'white'}};
-  const put=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_PUT',id:displayId,data:payload},
-    {url:'https://chatgpt.com/c/demo',tab:{id:9}},resolve));
+  const put=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_PUT',id:displayId,capability,data:payload},
+    {url:'https://chatgpt.com/c/demo',tab:{id:9},frameId:0,documentId:'provider-doc-9'},resolve));
   assert.equal(put.ok,true);
   const attempted=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId},
-    {url:'https://chatgpt.com/c/demo',tab:{id:9}},resolve));
+    {url:'https://chatgpt.com/c/demo',tab:{id:9},frameId:0,documentId:'provider-doc-9'},resolve));
   assert.equal(attempted.ok,false);
   const other=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId},
-    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:4}},resolve));
+    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:7,documentId:'provider-created-frame'},resolve));
   assert.equal(other.ok,false);
-  const allowed=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId},
-    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9}},resolve));
+  const allowed=await new Promise(resolve=>globalThis._ixListener(
+    {type:'INCOGNIX_DISPLAY_GET',id:displayId,capability},
+    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:3,documentId:'renderer-doc-1'},resolve));
   assert.equal(allowed.ok,true);
   assert.equal(allowed.data.tree.children[0].text,'Hello Arjun');
+  const secondFrame=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId,capability},
+    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:8,documentId:'second-renderer-doc'},resolve));
+  assert.equal(secondFrame.ok,false,'a second extension frame in the same tab cannot reuse the capability');
+  const reloadedDocument=await new Promise(resolve=>globalThis._ixListener({type:'INCOGNIX_DISPLAY_GET',id:displayId,capability},
+    {url:'chrome-extension://internalid/inline.html?id='+displayId,tab:{id:9},frameId:3,documentId:'renderer-doc-2'},resolve));
+  assert.equal(reloadedDocument.ok,true,'the original iframe can re-authenticate after a document reload');
 });
 
 test('Claude Smart now requests the same DOB consent while keeping PAN locked',async()=>{

@@ -1455,13 +1455,18 @@
     if(entry && entry.fingerprint===fingerprint)return;
     if(!entry){
       const id=crypto.randomUUID();
+      const capability=crypto.randomUUID();
       const frame=document.createElement('iframe');
       frame.title='Incognix privately restored text';
       frame.setAttribute('sandbox','allow-scripts allow-same-origin');
       frame.setAttribute('aria-label','Privately restored chat text');
+      frame.referrerPolicy='strict-origin';
       frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
+      frame.addEventListener('load',()=>{
+        frame.contentWindow?.postMessage({type:'INCOGNIX_INLINE_AUTH',id,capability},extensionOrigin);
+      });
       frame.style.cssText='position:fixed;left:0;top:0;z-index:2147483638;border:0;background:transparent;overflow:hidden;pointer-events:none;visibility:hidden;';
-      entry={id,frame,fingerprint:'',revision:0,ready:false,
+      entry={id,capability,frame,fingerprint:'',revision:0,ready:false,
         userDraft:originalUserText!==null,
         originalMinHeight:target.style.minHeight,originalHeight:target.style.height,
         originalMaxHeight:target.style.maxHeight,originalOverflow:target.style.overflow};
@@ -1473,7 +1478,7 @@
     target.classList.remove('incognix-private-text-mask');
     entry.frame.style.visibility='hidden';
     const current=++entry.revision;
-    chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_PUT',id:entry.id,data}).then(result=>{
+    chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_PUT',id:entry.id,capability:entry.capability,data}).then(result=>{
       if(!result?.ok || !privateMirrors.has(target) || entry.revision!==current)return;
       // Wait for the extension frame to confirm it has real content before
       // hiding the provider's redacted fallback text.

@@ -201,7 +201,6 @@ async function submit(){
     let sanitizedText=response.sanitizedText;
     const sessionId=response.sessionId;
     activeSessionId=sessionId;
-    let placeholderMap=response.placeholderMap||{};
 
     // ── Step 2: If entities need approval, show consent overlay ───────────
     if(response.needApproval?.length){
@@ -217,7 +216,6 @@ async function submit(){
       const applied=await chrome.runtime.sendMessage({type:'INCOGNIX_APPLY_DECISIONS',sessionId,decisions});
       if(!applied?.ok)throw Error(applied?.error||'Could not apply disclosure decisions');
       sanitizedText=applied.sanitizedText;
-      if(applied.placeholderMap)placeholderMap=applied.placeholderMap;
     }
 
     if(typeof sanitizedText!=='string'||!sanitizedText.trim())throw Error('Sanitized prompt is empty');
@@ -238,16 +236,11 @@ async function submit(){
 
     // ── Step 3: Deliver sanitized text to the AI ──────────────────────────
     waiting=true;
-    if(site!=='claude'){
-      // No raw prompt or placeholder mapping on the page-visible postMessage bus.
-      const relay=await chrome.runtime.sendMessage({type:'INCOGNIX_SECURE_SUBMIT',sessionId,clientId:nonce});
-      if(!relay?.ok)throw Error(relay?.error||'Secure delivery failed');
-    }else{
-      parent.postMessage({
-        type:'INCOGNIX_SUBMIT_SANITIZED',nonce,sanitizedText,
-        originalText:inFlightText,map:placeholderMap
-      },'*');
-    }
+    // Original text and placeholder mappings stay in the extension broker.
+    // The provider content script receives them over extension IPC, never the
+    // provider page's observable window.postMessage channel.
+    const relay=await chrome.runtime.sendMessage({type:'INCOGNIX_SECURE_SUBMIT',sessionId,clientId:nonce});
+    if(!relay?.ok)throw Error(relay?.error||'Secure delivery failed');
   }catch(err){
     if(site!=='claude' && inFlightText && !draft.value){
       draft.value=inFlightText;
