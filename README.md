@@ -30,6 +30,8 @@ A local-first Chrome Manifest V3 extension for **ChatGPT, Gemini and Claude**. P
 
 ## Installation
 
+Download the [Incognix v5.5.0 developer package](website/downloads/Incognix-v5.5.0.zip) (also linked from the [installation guide](website/install.html)). It contains the extension files only, not the marketing website. This is an unaudited developer build, not a Chrome Web Store release.
+
 1. Extract `Incognix-v5.5.0.zip` (do **not** load the `.zip` directly in Chrome).
 2. Open `chrome://extensions` and enable **Developer mode**.
 3. **Disable or remove older Incognix versions** to avoid duplicated overlays.
