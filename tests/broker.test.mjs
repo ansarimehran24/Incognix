@@ -302,13 +302,24 @@ test('all three providers receive hidden preservation instructions, even with no
 test('ChatGPT local display path uses authored prompt and masks provider-visible guide',async()=>{
   const {readFileSync}=await import('node:fs');
   const source=readFileSync(new URL('../content-multisite.js',import.meta.url),'utf8');
-  assert(source.includes('rememberPrivateSentText(originalText,displayText)'));
+  assert(source.includes('rememberPrivateSentText(originalText,displayText,postedSection)'));
   assert(source.includes('ensurePrivateMirror(target,draft.originalText)'));
   assert(source.includes('visibleProviderPrompt===normalizeDisplayText(draft.displayText)'));
+  assert(source.includes('if(draft.section===section)return draft'));
+  assert(source.includes('const posted=userMessages().find'));
+  assert(source.includes('const posted=sentDrafts.map(draft=>draft.section)'));
+  assert(source.includes('newPostedMessage(baseline,text)'));
   assert(source.includes('const markerAt=full.lastIndexOf(NOTE_MARKER)'));
-  assert(source.includes("{tag:'div',children:[{text:originalUserText}]}"));
+  assert(source.includes('authoredPromptTree(originalUserText)'));
   assert(source.includes('hasSplitOwnedToken'));
   assert(source.includes(',.agent-turn'));
+  const assistantState=source.slice(source.indexOf('  function assistantState()'),source.indexOf('  function hasComposerAttachment('));
+  assert(assistantState.includes('.agent-turn'));
+  assert(source.includes("button[aria-label]"));
+  assert(source.includes('authorizePrivateMirror(entry)'));
+  assert(source.includes('document.documentElement.appendChild(entry.frame);\n      // The load event can fire while this iframe is detached'));
+  assert(source.includes('attached:false'));
+  assert(source.includes('new browser-assigned frame ID'));
   assert(source.includes('!leaves.some(leaf=>leaf.includes(match[0]))'));
   assert(source.includes('restoredValue(flattenTreeText(tree))'));
   assert(source.includes("const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:'"));
@@ -326,6 +337,43 @@ test('ChatGPT local display path uses authored prompt and masks provider-visible
   assert(!composer.includes("parent.postMessage({type:'INCOGNIX_RESTORED_RESPONSE'"));
   const background=readFileSync(new URL('../background.js',import.meta.url),'utf8');
   assert(background.includes('claude\\.ai'));
+});
+
+test('posted user-message binding survives provider text formatting changes',async()=>{
+  const [{readFileSync},{runInNewContext}]=await Promise.all([import('node:fs'),import('node:vm')]);
+  const source=readFileSync(new URL('../content-multisite.js',import.meta.url),'utf8');
+  const start=source.indexOf('  const normalizeDisplayText=');
+  const end=source.indexOf('  function sentTextTarget(',start);
+  assert(start>=0&&end>start,'expected the posted-message matching helpers');
+  const script=`
+    const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:';
+    const section={isConnected:true,textContent:'rendered text INCOGNIX_INTERNAL_FORMAT_GUIDE: instructions',
+      innerText:'rendered text INCOGNIX_INTERNAL_FORMAT_GUIDE: instructions'};
+    const sentDrafts=[{section,displayText:'different sanitized serialization',
+      originalText:'authored text',when:Date.now()}];
+    ${source.slice(start,end)}
+    findSentDraft(section);
+  `;
+  const result=runInNewContext(script);
+  assert.equal(result.originalText,'authored text');
+});
+
+test('posted ChatGPT display tree contains only the authored prompt, not the full provider guide',async()=>{
+  const [{readFileSync},{runInNewContext},{PROTOCOL_GUIDE,PROTOCOL_MARKER,withProviderGuide}]=await Promise.all([
+    import('node:fs'),import('node:vm'),import('../protocol.js')
+  ]);
+  const source=readFileSync(new URL('../content-multisite.js',import.meta.url),'utf8');
+  const start=source.indexOf('  function authoredPromptTree(');
+  const end=source.indexOf('  function rememberPrivateSentText(',start);
+  assert(start>=0&&end>start,'expected the authored prompt display-tree helper');
+  const authored='Please greet Mira Example and include +91 90000 12345.';
+  const providerWire=withProviderGuide('Please greet [PRIVATE_PERSON_1_ABCDEF] and include [PRIVATE_PHONE_1_A1B2C3].');
+  assert(providerWire.includes(PROTOCOL_GUIDE));
+  const tree=runInNewContext(`${source.slice(start,end)}\nauthoredPromptTree(authored)`,{authored});
+  const rendered=JSON.stringify(tree);
+  assert.equal(tree.children[0].text,authored);
+  assert(!rendered.includes(PROTOCOL_MARKER));
+  assert(!rendered.includes(PROTOCOL_GUIDE));
 });
 
 test('assistant display tree restores owned tokens split across markup and leaves foreign tokens alone',async()=>{

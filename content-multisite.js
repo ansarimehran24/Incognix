@@ -983,20 +983,21 @@
   function newPostedMessage(baseline,text){
     const expected=normalized(text);
     if(!expected)return false;
-    if(userMessages().some(el=>{
+    const posted=userMessages().find(el=>{
       const value=normalized(el.innerText||el.textContent);
       return (value===expected || value.includes(expected)) && baseline.users.get(el)!==value;
-    }))return true;
+    });
+    if(posted)return posted;
     // More conservative fallback for a DOM change: require a NEW exact-match
     // leaf in the conversation outside all compose/popup controls.
-    return postedTextLeaves().some(el=>{
+    return postedTextLeaves().find(el=>{
       const value=normalized(el.textContent||'');
       return value===expected && baseline.leaves.get(el)!==value;
-    });
+    })||null;
   }
   function assistantState(){
     const nodes=site==='chatgpt'
-      ? '[data-message-author-role="assistant"], [data-testid="assistant-message"]'
+      ? '[data-message-author-role="assistant"], [data-testid="assistant-message"], .agent-turn'
       : 'model-response, .model-response-text, [data-message-author="model"]';
     const assistant=document.querySelectorAll(nodes).length;
     const working=[...document.querySelectorAll('button[aria-label]')].some(b=>
@@ -1099,6 +1100,7 @@
       const assistantBefore=assistantState();
       const originalPath=location.pathname;
       const imagesBeingSent=[...privateImages];
+      let postedSection=null;
       let withAttachments=imagesBeingSent.length>0||hasComposerAttachment(original);
       if(imagesBeingSent.length){
         // Select images only NOW, after explicit Send. Before this point the
@@ -1159,7 +1161,10 @@
       let confirmed=false;
       for(let i=0;i<110;i++){
         await wait(100);
-        if(text?.trim() && newPostedMessage(baseline,text)){confirmed=true;break;}
+        if(text?.trim()){
+          const posted=newPostedMessage(baseline,text);
+          if(posted){postedSection=posted;confirmed=true;break;}
+        }
         if(!text?.trim() && imagesBeingSent.length && userMessages().some(el=>!baseline.users.has(el))){
           confirmed=true;break;
         }
@@ -1200,8 +1205,10 @@
         renderPrivateImages();
       }
       if(site==='chatgpt'){
-        const latest=userMessages().find(el=>!baseline.users.has(el)&&normalized(el.innerText||el.textContent).includes(normalized(text)));
+        const latest=postedSection?.isConnected?postedSection:
+          userMessages().find(el=>!baseline.users.has(el)&&normalized(el.innerText||el.textContent).includes(normalized(text)));
         if(latest){
+          postedSection=latest;
           // A newly posted message can appear directly against the fixed
           // composer. Align it inside the conversation rather than the bar.
           const scroller=(()=>{for(let n=latest.parentElement;n;n=n.parentElement){const st=getComputedStyle(n);if(/auto|scroll/.test(st.overflowY)&&n.scrollHeight>n.clientHeight+20)return n;}return null;})();
@@ -1213,7 +1220,7 @@
       // The provider still receives `text` (sanitized + internal protocol note).
       // The local mirror paints `originalText` over that provider-owned text.
       if(text?.trim() && typeof originalText==='string' && originalText.trim()){
-        rememberPrivateSentText(originalText,displayText);
+        rememberPrivateSentText(originalText,displayText,postedSection);
       }
       if(map&&typeof map==='object')Object.assign(activePlaceholderMap,map);
       // Immediately restore placeholders in the user's posted prompt on screen
@@ -1303,8 +1310,11 @@
   const privateMirrors=new Map();
   const sentDrafts=[]; // private browser-process records, never copied into the host page DOM
   const NOTE_MARKER='INCOGNIX_INTERNAL_FORMAT_GUIDE:';
-  function rememberPrivateSentText(originalText,displayText){
-    sentDrafts.push({displayText,originalText,when:Date.now(),path:location.pathname});
+  function authoredPromptTree(originalText){
+    return {tag:'div',children:[{text:originalText}]};
+  }
+  function rememberPrivateSentText(originalText,displayText,section){
+    sentDrafts.push({displayText,originalText,section,when:Date.now(),path:location.pathname});
     if(sentDrafts.length>40)sentDrafts.splice(0,sentDrafts.length-40);
   }
   const normalizeDisplayText=value=>String(value||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
@@ -1320,6 +1330,7 @@
     for(let i=sentDrafts.length-1;i>=0;i--){
       const draft=sentDrafts[i];
       if(Date.now()-draft.when>3*60*60*1000)continue;
+      if(draft.section===section)return draft;
       if(draft.displayText && visibleProviderPrompt===normalizeDisplayText(draft.displayText))return draft;
     }
     return null;
@@ -1327,15 +1338,18 @@
   function sentTextTarget(section,draft){
     // ChatGPT's bubble is usually an inner .whitespace-pre-wrap element;
     // other layouts use a nested div wrapping multiple formatted paragraphs.
-    // Match the exact sanitized prompt prefix and marker; the extension display
-    // tree uses originalText, never a trimmed copy of the provider wire text.
+    // Prefer the captured posted-message node. Re-rendered/older nodes fall
+    // back to an exact sanitized prompt prefix and the appended guide marker.
     const expected=normalizeDisplayText(draft.displayText);
+    const sectionIsBound=draft.section===section;
     const candidates=[section,...section.querySelectorAll('div,article,section,p,span,blockquote')];
     const eligible=candidates.filter(el=>{
       if(el.closest?.('#incognix-multisite-root'))return false;
       const text=displayedByProvider(el);
       const markerAt=text.lastIndexOf(NOTE_MARKER);
-      if(!expected || markerAt<0 || normalizeDisplayText(text.slice(0,markerAt))!==expected)return false;
+      const promptPrefix=markerAt<0?'':normalizeDisplayText(text.slice(0,markerAt));
+      const matchesPrompt=expected&&promptPrefix===expected;
+      if(markerAt<0 || (!matchesPrompt && !(sectionIsBound&&(el===section||promptPrefix))))return false;
       const r=el.getBoundingClientRect();
       return r.width>15 && r.height>7 && !el.querySelector('button,input,textarea,[contenteditable="true"]');
     });
@@ -1420,10 +1434,11 @@
   }
   function privateMessageRoots(){
     const user=userMessages().slice(-30);
+    const posted=sentDrafts.map(draft=>draft.section).filter(section=>section?.isConnected);
     const assistant=site==='chatgpt'
       ? [...document.querySelectorAll('[data-message-author-role="assistant"],[data-testid="assistant-message"],.agent-turn')].slice(-30)
       : [...document.querySelectorAll('model-response,[data-message-author="model"],[data-testid="model-response"]')].slice(-30);
-    return [...new Set([...user,...assistant])];
+    return [...new Set([...user,...posted,...assistant])];
   }
   function resizeMirrorPositions(){
     positionQueued=false;
@@ -1468,6 +1483,12 @@
     privateMirrors.delete(target);
     chrome.runtime.sendMessage({type:'INCOGNIX_DISPLAY_REMOVE',id:entry.id}).catch(()=>{});
   }
+  function authorizePrivateMirror(entry){
+    if(!entry?.frame?.isConnected||!entry.frame.contentWindow)return;
+    entry.frame.contentWindow.postMessage({
+      type:'INCOGNIX_INLINE_AUTH',id:entry.id,capability:entry.capability
+    },extensionOrigin);
+  }
   function ensurePrivateMirror(target,originalUserText=null){
     const text=target.textContent||'';
     if(originalUserText===null && !ownsToken(text))return;
@@ -1475,11 +1496,18 @@
     // Outbound prompts are shown EXACTLY as typed. This also hides the appended
     // protocol note, including when no sensitive entity was detected at all.
     const tree=originalUserText!==null
-      ? {tag:'div',children:[{text:originalUserText}]} : privateIslandTree(target);
+      ? authoredPromptTree(originalUserText) : privateIslandTree(target);
     const data={tree,style};
     const fingerprint=JSON.stringify(data);
     let entry=privateMirrors.get(target);
-    if(entry && entry.fingerprint===fingerprint)return;
+    if(entry && entry.fingerprint===fingerprint){
+      if(entry.frame.isConnected)return;
+      if(!entry.attached)return; // Initial DISPLAY_PUT has not attached it yet.
+      // A detached/recreated iframe gets a new capability and record ID so the
+      // broker can bind the replacement to its new browser-assigned frame ID.
+      removePrivateMirror(target);
+      entry=null;
+    }
     if(!entry){
       const id=crypto.randomUUID();
       const capability=crypto.randomUUID();
@@ -1488,15 +1516,13 @@
       frame.setAttribute('sandbox','allow-scripts allow-same-origin');
       frame.setAttribute('aria-label','Privately restored chat text');
       frame.referrerPolicy='strict-origin';
-      frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
-      frame.addEventListener('load',()=>{
-        frame.contentWindow?.postMessage({type:'INCOGNIX_INLINE_AUTH',id,capability},extensionOrigin);
-      });
       frame.style.cssText='position:fixed;left:0;top:0;z-index:2147483638;border:0;background:transparent;overflow:hidden;pointer-events:none;visibility:hidden;';
-      entry={id,capability,frame,fingerprint:'',revision:0,ready:false,
+        entry={id,capability,frame,fingerprint:'',revision:0,ready:false,attached:false,
         userDraft:originalUserText!==null,
         originalMinHeight:target.style.minHeight,originalHeight:target.style.height,
         originalMaxHeight:target.style.maxHeight,originalOverflow:target.style.overflow};
+        frame.addEventListener('load',()=>authorizePrivateMirror(entry));
+        frame.src=chrome.runtime.getURL('inline.html')+'?id='+encodeURIComponent(id);
       privateMirrors.set(target,entry);
     }
     entry.fingerprint=fingerprint;
@@ -1510,7 +1536,10 @@
       // Wait for the extension frame to confirm it has real content before
       // hiding the provider's redacted fallback text.
       if(!entry.frame.isConnected)document.documentElement.appendChild(entry.frame);
-      else entry.frame.contentWindow?.postMessage({type:'INCOGNIX_INLINE_REFRESH',id:entry.id},extensionOrigin);
+      // The load event can fire while this iframe is detached, before its
+      // display record exists. Authenticate again after attachment as well.
+      entry.attached=true;
+      authorizePrivateMirror(entry);
       queueMirrorPositions();
     }).catch(()=>{/* Leave native redacted text visible if the frame fails. */});
   }
