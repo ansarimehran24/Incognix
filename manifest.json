@@ -1,0 +1,70 @@
+{
+  "manifest_version": 3,
+  "name": "Incognix — Private AI Composer",
+  "version": "5.5.0",
+  "description": "Local-first AI privacy composer with shared minimum-disclosure policy, selective semantic scanning, inline restoration and user consent.",
+  "minimum_chrome_version": "138",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://claude.ai/*",
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://gemini.google.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://claude.ai/*"
+      ],
+      "js": [
+        "content-claude.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content-multisite.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "composer.html",
+        "composer.js",
+        "composer.css",
+        "review.html",
+        "review.css",
+        "review.js",
+        "inline.html",
+        "inline.js",
+        "inline.css"
+      ],
+      "matches": [
+        "https://claude.ai/*",
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://gemini.google.com/*"
+      ]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
+  "action": {
+    "default_title": "Incognix protection mode",
+    "default_popup": "settings.html"
+  }
+}

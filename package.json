@@ -1,0 +1,11 @@
+{
+  "name": "incognix-private-composer",
+  "private": true,
+  "version": "5.5.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "syntax": "node --check background.js && node --check model.js && node --check protocol.js && node --check context.js && node --check necessity.js && node --check composer.js && node --check content-multisite.js && node --check content-claude.js && node --check inline.js && node --check review.js && node --check settings.js && node --check smart-risk.js && node --check model-setup.js",
+    "benchmark": "node tests/benchmark.mjs"
+  }
+}
